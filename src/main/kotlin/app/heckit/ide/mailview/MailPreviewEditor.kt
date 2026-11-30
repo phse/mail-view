@@ -49,6 +49,7 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.ui.jcef.JBCefApp
 import com.intellij.ui.jcef.JBCefBrowser
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
@@ -189,6 +190,23 @@ class MailPreviewEditor(
     /** Breite der Vorschau (Desktop, Tablet, Handy); zuletzt gewählt gilt für weitere Mails bis zum IDE-Neustart. */
     private var width = MailViewSettings.width
     private val toggles = ViewToggles({ togglePlainText() }, { toggleDark() }, { toggleWidth() })
+    /** Ziel des Links unter dem Mauszeiger, unten links wie in Browsern (Chromium meldet es als Statustext). */
+    private val linkStatus = object : JBLabel() {
+        override fun paintComponent(g: Graphics) {
+            val g2 = g.create() as Graphics2D
+            g2.color = UIUtil.getToolTipBackground()
+            g2.fillRect(0, 0, width, height)
+            g2.color = JBUI.CurrentTheme.Tooltip.borderColor()
+            g2.drawRect(0, 0, width - 1, height - 1)
+            g2.dispose()
+            super.paintComponent(g)
+        }
+    }.apply {
+        isVisible = false
+        foreground = UIUtil.getToolTipForeground()
+        font = JBUI.Fonts.smallFont()
+        border = JBUI.Borders.empty(2, 6)
+    }
     /**
      * „Nur Text“ und „Dunkel“ liegen in Swing über der Mail, nicht in der Seite: So scrollen sie mit, bis sie oben
      * ankommen, und bleiben dann stehen (CSS sticky geht nicht, weil Swing scrollt und nicht die Seite).
@@ -207,6 +225,11 @@ class MailPreviewEditor(
             // bleiben die Knöpfe stehen, sonst hüpfen sie.
             val y = if (snapshot != null && toggles.height > 0) toggles.y else maxOf(margin, top)
             toggles.setBounds(width - bar - size.width - JBUI.scale(4), y, size.width, size.height)
+            if (linkStatus.isVisible) {
+                val status = linkStatus.preferredSize
+                val statusWidth = minOf(status.width, maxOf(0, width - bar - JBUI.scale(40)))
+                linkStatus.setBounds(0, height - status.height, statusWidth, status.height)
+            }
         }
         override fun isOptimizedDrawingEnabled() = false
     }
@@ -235,6 +258,7 @@ class MailPreviewEditor(
             installHeightTracking(browser)
             browserHost.add(wheelCatcher(browser))
             browserHost.add(browser.component)
+            togglesHost.add(linkStatus)
             togglesHost.add(toggles)
             togglesHost.add(snapshotLayer)
             togglesHost.add(scrollPane)
@@ -347,7 +371,9 @@ class MailPreviewEditor(
             val background = if (dark) DARK_BACKGROUND else Color.WHITE
             listOf(browserHost, browser.component, scrollContent, scrollPane.viewport).forEach { it.background = background }
             scrollPane.verticalScrollBar.value = 0
-            browser.loadHTML(MailHtmlRenderer.render(parsed, allowRemote, "console.log('$HEIGHT_PREFIX' + h + ',' + top)", dark, plainText, width.pixels))
+            // In voller Breite rechts Platz für die Knöpfe lassen, sonst liegen sie über dem Mailtext.
+            val gutter = if (width.pixels == null) ((toggles.preferredSize.width + JBUI.scale(6)) / JBUIScale.scale(1f)).toInt() else 0
+            browser.loadHTML(MailHtmlRenderer.render(parsed, allowRemote, "console.log('$HEIGHT_PREFIX' + h + ',' + top)", dark, plainText, width.pixels, gutter))
         }
         else showText(parsed.text ?: StringUtil.stripHtml(parsed.html ?: "", true))
     }
@@ -674,6 +700,10 @@ class MailPreviewEditor(
      */
     private fun installHeightTracking(browser: JBCefBrowser) {
         browser.jbCefClient.addDisplayHandler(object : CefDisplayHandlerAdapter() {
+            override fun onStatusMessage(b: CefBrowser?, value: String?) {
+                ApplicationManager.getApplication().invokeLater { showLinkStatus(value) }
+            }
+
             override fun onConsoleMessage(b: CefBrowser?, level: CefSettings.LogSeverity?, message: String?, source: String?, line: Int): Boolean {
                 if (message != null && message.startsWith(MailHtmlRenderer.ACTION_PREFIX)) {
                     val (action, selection) = message.removePrefix(MailHtmlRenderer.ACTION_PREFIX).split(':', limit = 2) + ""
@@ -858,15 +888,26 @@ class MailPreviewEditor(
             override fun onBeforeContextMenu(b: CefBrowser?, frame: CefFrame?, params: CefContextMenuParams, model: CefMenuModel) {
                 model.clear()
                 val selection = params.selectionText.orEmpty()
+                val link = params.linkUrl.orEmpty().takeIf { it.isNotEmpty() && !it.startsWith(MailHtmlRenderer.CONTACT_LINK) }
                 val x = params.xCoord
                 val y = params.yCoord
-                ApplicationManager.getApplication().invokeLater { showPageMenu(browser, selection, x, y) }
+                ApplicationManager.getApplication().invokeLater { showPageMenu(browser, selection, link, x, y) }
             }
         }, browser.cefBrowser)
     }
 
-    private fun showPageMenu(browser: JBCefBrowser, selection: String, x: Int, y: Int) {
+    private fun showPageMenu(browser: JBCefBrowser, selection: String, link: String?, x: Int, y: Int) {
         val menu = JBPopupMenu()
+        if (link != null) {
+            menu.add(JBMenuItem(MailViewBundle.message("action.openLink"), AllIcons.General.Web).apply {
+                isEnabled = isExternal(link)
+                addActionListener { BrowserUtil.browse(link) }
+            })
+            menu.add(JBMenuItem(MailViewBundle.message("action.copyLink"), AllIcons.Actions.Copy).apply {
+                addActionListener { CopyPasteManager.getInstance().setContents(StringSelection(link.removePrefix("mailto:"))) }
+            })
+            menu.addSeparator()
+        }
         if (selection.isNotBlank()) {
             menu.add(JBMenuItem(MailViewBundle.message("action.copy"), AllIcons.Actions.Copy).apply {
                 addActionListener { CopyPasteManager.getInstance().setContents(StringSelection(selection)) }
@@ -903,6 +944,15 @@ class MailPreviewEditor(
                 return true
             }
         }, browser.cefBrowser)
+    }
+
+    /** Linkziel unten links zeigen bzw. ausblenden (leer: Maus hat den Link verlassen). */
+    private fun showLinkStatus(value: String?) {
+        val text = value?.takeIf { it.isNotBlank() && !it.startsWith(MailHtmlRenderer.CONTACT_LINK) && !it.startsWith("data:") && !it.startsWith("about:") }
+        linkStatus.text = text?.let { StringUtil.trimMiddle(it, 200) }
+        linkStatus.isVisible = text != null
+        togglesHost.doLayout()
+        togglesHost.repaint()
     }
 
     private fun isExternal(url: String) = url.startsWith("http:") || url.startsWith("https:") || url.startsWith("mailto:")

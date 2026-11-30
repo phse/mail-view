@@ -154,10 +154,11 @@ object MailHtmlRenderer {
     /**
      * [heightCallback] ist JavaScript, das mit der Seitenhöhe in `h` aufgerufen wird. [width]: Mailtext so breit wie auf
      * einem Tablet/Handy (CSS-Pixel) mittig auf grauem Grund; das iframe ist dann der Viewport, Media Queries greifen.
-     * Breitere, nicht responsive Mails werden wie in Mail-Apps auf die Breite verkleinert.
+     * Breitere, nicht responsive Mails werden wie in Mail-Apps auf die Breite verkleinert. [gutter]: rechts so viel Platz
+     * (CSS-Pixel) frei lassen, dass die schwebenden Knöpfe den Mailtext in voller Breite nicht verdecken.
      */
     fun render(mail: ParsedMail, allowRemote: Boolean, heightCallback: String = "", dark: Boolean = false, plainText: Boolean = false,
-               width: Int? = null): String {
+               width: Int? = null, gutter: Int = 0): String {
         val bg = ColorUtil.toHtmlColor(UIUtil.getPanelBackground())
         val fg = ColorUtil.toHtmlColor(UIUtil.getLabelForeground())
         val muted = ColorUtil.toHtmlColor(UIUtil.getContextHelpForeground())
@@ -208,6 +209,7 @@ object MailHtmlRenderer {
               .actions svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
               iframe { display: block; border: 0; width: 100%; height: 0; background: #fff; }
               .content { position: relative; }
+              .content.gutter { padding-right: ${gutter}px; }
               .content.narrow { padding: 18px 12px 28px; background: ${if (dark) "#111214" else "#eef0f3"}; }
               .content.narrow .frame { width: ${width ?: 0}px; max-width: 100%; margin: 0 auto; border-radius: 8px; overflow: hidden;
                                        box-shadow: ${if (dark) "0 0 0 1px rgba(255, 255, 255, 0.10)" else "0 0 0 1px rgba(0, 0, 0, 0.10), 0 6px 20px rgba(0, 0, 0, 0.12)"}; }
@@ -215,13 +217,13 @@ object MailHtmlRenderer {
                 html, header { background: #fff !important; }
                 body, header, th, .addr { color: #000 !important; }
                 iframe { filter: none !important; }
-                .content.narrow { padding: 0; background: none; }
+                .content.narrow, .content.gutter { padding: 0; background: none; }
                 .content.narrow .frame { width: auto; box-shadow: none; border-radius: 0; }
               }
               ${if (dark) DARK_FRAME else ""}
             </style></head><body>
             <header><div class="top"><h1>${esc(subject)}</h1>${if (SHOW_COMPOSE) actions() else ""}</div><table>$rows</table></header>
-            <div class="content${if (width != null) " narrow" else ""}"><div class="frame"><iframe scrolling="no" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcdoc="${attr(body(mail, dark, plainText))}"></iframe></div></div>
+            <div class="content${if (width != null) " narrow" else if (gutter > 0) " gutter" else ""}"><div class="frame"><iframe scrolling="no" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcdoc="${attr(body(mail, dark, plainText))}"></iframe></div></div>
             <script>function reportHeight(h, top) { $heightCallback }
 $FIT_SCRIPT
 $ACTION_SCRIPT

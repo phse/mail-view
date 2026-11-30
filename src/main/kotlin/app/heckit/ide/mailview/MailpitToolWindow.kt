@@ -46,7 +46,7 @@ import javax.swing.ListSelectionModel
 
 object MailpitIcons {
     @JvmField
-    val TOOL_WINDOW = IconLoader.getIcon("/icons/mailpit.svg", MailpitIcons::class.java)
+    val TOOL_WINDOW = IconLoader.getIcon("/icons/toolwindow.svg", MailpitIcons::class.java)
 }
 
 class MailpitToolWindowFactory : ToolWindowFactory, DumbAware {
@@ -166,7 +166,7 @@ class MailpitTabs(private val project: Project, private val toolWindow: ToolWind
 
     private fun updateTitle() {
         val total = unread.values.sum()
-        val title = MailViewBundle.message("mailpit.title")
+        val title = MailViewBundle.message("toolwindow.title")
         toolWindow.stripeTitle = if (total > 0) "$title ($total)" else title
     }
 
@@ -494,7 +494,7 @@ class MailpitPanel(
                 MailTempFiles.create(message.subject, data)
             }
             ApplicationManager.getApplication().invokeLater({
-                file.onSuccess { f -> if (f != null) { opened[message.id] = f; navigate(f, preview) } }
+                file.onSuccess { f -> if (f != null) { f.putUserData(MailpitCheck.SOURCE, MailpitCheck.Ref(current, message.id)); opened[message.id] = f; navigate(f, preview) } }
                     .onFailure { Messages.showErrorDialog(project, it.message, MailViewBundle.message("mailpit.title")) }
                 if (!message.read) refresh(force = true)
             }, { project.isDisposed })

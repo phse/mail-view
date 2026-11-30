@@ -32,3 +32,11 @@ class MailContentEditorProvider : FileEditorProvider, DumbAware {
     override fun getEditorTypeId() = "mail-view-content"
     override fun getPolicy() = FileEditorPolicy.PLACE_BEFORE_DEFAULT_EDITOR
 }
+
+/** Reiter „Check“: Prüfungen für Mail-Entwickler, nach „Header“. */
+class MailCheckEditorProvider : FileEditorProvider, DumbAware {
+    override fun accept(project: Project, file: VirtualFile) = isMail(file)
+    override fun createEditor(project: Project, file: VirtualFile): FileEditor = MailCheckEditor(project, file)
+    override fun getEditorTypeId() = "mail-view-check"
+    override fun getPolicy() = FileEditorPolicy.PLACE_BEFORE_DEFAULT_EDITOR
+}

@@ -14,10 +14,11 @@ import java.util.Date
 
 /**
  * Eine Mail in der mbox: Lage in der Datei (ohne die „From “-Trennzeile) und die Angaben für die Liste. [decodedQp]:
- * aus einem Laravel-Log, dort ist quoted-printable schon dekodiert (der Header sagt es aber noch).
+ * aus einem Laravel-Log, dort ist quoted-printable schon dekodiert (der Header sagt es aber noch). [file]: bei einem Ordner
+ * als Postfach die Datei, aus der die Mail stammt ([MailFolder]).
  */
 class MboxEntry(val start: Long, val end: Long, val subject: String?, val from: String?, val date: Date?, val attachments: Int = 0,
-                val to: String? = null, val decodedQp: Boolean = false) {
+                val to: String? = null, val decodedQp: Boolean = false, val file: java.io.File? = null) {
     val size: Long get() = end - start
 }
 

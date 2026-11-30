@@ -13,7 +13,8 @@ Outlook `.msg`/`.oft`, Apple Mail `.emlx` and `.mht`/`.mhtml` files the way a ma
 - **Mail** (default): subject, from, to, CC, BCC, reply-to and date, then the rendered message
   (HTML in an embedded browser, plain text otherwise). `cid:` images are embedded, remote content
   is blocked until *Load remote content* is clicked (*Always for example.com* trusts the sender's domain).
-  Scripts never run. Links open in the system browser.
+  Scripts never run. Links open in the system browser; hovering a link shows its target at the bottom left, the
+  right-click menu has *Open Link* and *Copy Link Address*.
 - **Attachments** are listed above the message as tiles (collapsed, click to expand) with the IDE's file type icon,
   name and size. Click a tile for the menu (open, show in file manager, open with system application, save,
   *Save to Project…*); ⌘-click opens it directly, ⌥-click shows it in the file manager, ⌃-click opens it with the
@@ -22,11 +23,20 @@ Outlook `.msg`/`.oft`, Apple Mail `.emlx` and `.mht`/`.mhtml` files the way a ma
 - **HTML / Plain Text**, **Light / Dark** and **Desktop / Tablet / Phone** float at the top right of the message (faded
   until the mouse comes near) and show the active state. They scroll with the mail until they reach the top, then stay.
   *Tablet* (768 px) and *Phone* (375 px) show the message centered at that width; the message is the viewport, so media
-  queries of responsive mails apply. The width stays for further mails until the IDE restarts.
+  queries of responsive mails apply. The width stays for further mails until the IDE restarts. In *Desktop* width the
+  message leaves room on the right, so the buttons don't cover its text.
 - **Content**: the decoded HTML or plain text part (switch at the top), read-only, highlighted.
 - **Headers**: at the top format warnings (missing Date/Message-ID/From, unparseable date, unterminated MIME boundary, unknown or mismatching charset, unencoded non-ASCII headers; hints only, the file is never changed), then the SPF, DKIM and DMARC badges, the sending software and *List-Unsubscribe* links, and the delivery path (Received chain from sender to recipient) with time and delay per hop; delays over 5 minutes are red. Below, all header lines of the mail, read-only, header names highlighted.
   For `.msg` these are the transport headers Outlook stores for received mails; drafts and sent
   mails have none.
+- **Check**: checks for mail developers, hints only: size of the HTML part (Gmail clips above 102 KB), links (text that
+  shows another address than the target, localhost/`.test`/`.ddev.site`/private IPs, staging-looking hosts, http, empty,
+  relative or placeholder targets, UTM count; also URLs in the plain text part), images (missing alt, `cid:` without part,
+  local/staging/http sources, data URLs, embedded images over 1 MB), inbox preview (sender name, subject length, the
+  preheader as Gmail/Apple Mail show it), accessibility (`lang`, `<title>`, layout tables without `role="presentation"`),
+  a selection of known gaps of mail clients (per caniemail.com: flex/grid, position, background images, SVG, forms, web
+  fonts …) and delivery headers for bulk senders (plain text part, one-click unsubscribe, DKIM alignment, Reply-To).
+  Mails opened from Mailpit also show Mailpit's own HTML check (caniemail data, `/api/v1/message/{id}/html-check`).
 - **Text**: the raw file in the regular editor, **read-only by default** (view and select only). Header
   names and MIME boundaries are highlighted, every MIME part can be folded (base64 parts start folded), and
   header values with RFC 2047 encoded words start folded and show the decoded text.
@@ -37,7 +47,7 @@ Outlook `.msg`/`.oft`, Apple Mail `.emlx` and `.mht`/`.mhtml` files the way a ma
 unfolded, decoded and sorted by name; text, HTML and attachments (size and SHA-256) follow. Transfer encoding,
 charsets, MIME boundaries and header order don't show up as differences.
 
-**Mailpit** (tool window on the right): lists the mails in [Mailpit](https://mailpit.axllent.org/) test mail servers,
+**Mailpit** (tool window *Mail View* on the right): lists the mails in [Mailpit](https://mailpit.axllent.org/) test mail servers,
 one tab per instance (tabs that don't fit go behind the IDE's overflow arrow). The visible tab refreshes every few
 seconds, the others every minute; unread mails are bold and counted in the tab title, the sum in the tool window
 title. Click opens a mail in Mail View (preview tab), double-click or Enter keeps it open. Context menu: save as
@@ -56,9 +66,9 @@ title. Click opens a mail in Mail View (preview tab), double-click or Enter keep
   session cookie (until it expires or the IDE restarts). Passkeys work via QR code on the phone; passkeys of the Mac
   itself are not offered in the embedded browser.
 
-**Mail server in the IDE** (*Settings | Tools | Mail View*, or `+` in the Mailpit tool window): receives the mails your
+**Mail server in the IDE** (*Settings | Tools | Mail View*, or `+` in the Mail View tool window): receives the mails your
 application sends via SMTP on `127.0.0.1:2525` (port configurable, no TLS, any or no login), without Docker or Mailpit.
-They show up as the tab *IDE* in the Mailpit tool window, right when they arrive, with search, tags and read state like
+They show up as the tab *IDE* in the Mail View tool window, right when they arrive, with search, tags and read state like
 the Mailpit tabs. *Copy Connection Settings…* copies the settings for Laravel, Symfony, Spring Boot, Django, Rails or
 Nodemailer. Nothing is sent on; the mails stay in the IDE's system folder (the latest 1,000).
 
@@ -84,6 +94,17 @@ it as its own tab with all views. Mails are written to a temp folder as `.eml`; 
 changed. In the *Text* tab a line separates the mails (not in edit mode). Right-click mails to open them in a
 tab, save them as `.eml` or save their attachments. The buttons next to the search field export the attachments
 or all mails of the whole mbox into a folder. Existing files are never overwritten (`name (2).pdf`).
+
+**Folder as mailbox** (project tree, right-click a folder → *Open Folder as Mailbox*): lists all mails below the folder
+in the same list as mbox files, with full-text search - `.eml`/`.emlx`/`.msg` files, Maildir folders (`cur`/`new`, also
+Maildir++ subfolders like `.Sent`) and mbox files, including Thunderbird mail folders without extension (`Inbox`, `Sent`,
+subfolders in `*.sbd`). The entry shows up for folders with mail files, a Maildir or Thunderbird `.msf` files, directly or up to two levels below. The list
+follows new files; nothing is changed. Thunderbird folder files without extension are recognized by their content and
+open with the mbox list directly.
+
+**Docker**: containers in Docker Desktop reach the IDE mail server as `host.docker.internal:2525` even when it only
+listens on 127.0.0.1 (checked with Docker Desktop on macOS). Docker on Linux needs *Accept connections from Docker containers and other computers* and
+`extra_hosts: ["host.docker.internal:host-gateway"]`.
 
 **Calendar invitations and contacts**: `.ics` and `.vcf` attachments get a line above the mail with the event
 (title, time, place, organizer) or the contact (name, company, mail, phone), with *Open* and *Save…*.
@@ -220,18 +241,21 @@ If the sandbox asks on the first run, confirm "Trust Project" once and run the c
 | `MailContentEditor.kt` | *Content* tab (read-only editor, HTML/Text switch) |
 | `MailHeaderEditor.kt` | *Headers* tab (read-only editor) |
 | `MailLint.kt` | Format warnings for the *Headers* tab |
+| `MailCheck.kt` | Checks of the *Check* tab (size, links, images, inbox preview, accessibility, clients, delivery) |
+| `MailCheckEditor.kt` | *Check* tab, Mailpit's HTML check for mails opened from Mailpit |
+| `MailFolder.kt` | Folder as mailbox (.eml/.msg, Maildir, mbox, Thunderbird), mbox detection for files without extension |
 | `MailTextStructure.kt` | *Text* tab: header names, folding of MIME parts and encoded header values |
 | `MailCompare.kt` | *Compare Mails*: normalized text of a mail, diff viewer |
 | `MailLog.kt` | Mails in logs (Laravel, Django, Rails): detection, list tab for a log file |
 | `MailConsoleFilter.kt` | Subject of a mail printed in the run console as a link |
-| `IdeInbox.kt` | Mail server in the IDE: SMTP server (receive only), storage, tab in the Mailpit tool window |
+| `IdeInbox.kt` | Mail server in the IDE: SMTP server (receive only), storage, tab in the Mail View tool window |
 | `Mailpit.kt` | Mailpit REST client (list, tags, relay), instances (global/project, detected ones), credentials |
 | `MailpitDiscovery.kt` | Mailpit in the Compose file (minimal YAML reading, `.env` variables) and in running containers (`docker ps`) |
 | `MailpitReleaseDialog.kt` | Recipients for *Release via SMTP…*, checked against the relay's allowed/blocked recipients |
 | `HkLoading.kt` | heck\\it loading animations (envelope, backslash, dots, rings), self-contained for reuse in other plugins |
 | `MailpitDialog.kt` | Add/edit an instance (name, address, scope, Basic Auth) |
 | `MailpitLogin.kt` | Sign-in in the embedded browser, session cookies |
-| `MailpitToolWindow.kt` | *Mailpit* tool window: list, polling, open/delete/save |
+| `MailpitToolWindow.kt` | *Mail View* tool window (Mailpit and IDE tabs): list, polling, open/delete/save |
 | `MailEditMode.kt` | Read-only by default, edit mode per file, bar above the *Text* tab |
 | `MailEditorProviders.kt` | Registers the tabs before the regular editor |
 | `MailViewBundle.kt` | UI texts (English, German) in `resources/messages/` |

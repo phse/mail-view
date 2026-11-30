@@ -74,6 +74,17 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.4.0</h3>
+            <ul>
+              <li><b>Check tab</b>: Gmail clipping above 102 KB, links whose text shows another address, links and images on localhost
+                  or staging hosts, missing alt texts, inbox preview (sender, subject, preheader), known gaps of mail clients and the
+                  headers bulk senders need. For mails from Mailpit, its HTML check (caniemail) is shown as well.</li>
+              <li><b>Folder as mailbox</b>: right-click a folder with .eml/.msg files, a Maildir or Thunderbird mail folder -
+                  <i>Open Folder as Mailbox</i> lists all mails with full-text search. Thunderbird folders without extension open as mbox.</li>
+              <li>Link target shown at the bottom left on hover, <i>Copy Link Address</i> and <i>Open Link</i> in the right-click menu.</li>
+              <li>The view buttons no longer cover the mail text in desktop width.</li>
+              <li>The tool window is now called <b>Mail View</b> (tabs for Mailpit and the IDE mail server).</li>
+            </ul>
             <h3>1.3.0</h3>
             <ul>
               <li><b>Mail server in the IDE</b>: receives the mails your application sends via SMTP on 127.0.0.1:2525

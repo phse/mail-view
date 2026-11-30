@@ -26,6 +26,7 @@ import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.fileTypes.FileTypeRegistry
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
@@ -79,7 +80,9 @@ import javax.swing.table.AbstractTableModel
 import javax.swing.table.DefaultTableCellRenderer
 import javax.swing.table.TableRowSorter
 
-fun isMbox(file: VirtualFile) = file.extension?.lowercase() in setOf("mbox", "mbx")
+fun isMbox(file: VirtualFile) = file.extension?.lowercase() in setOf("mbox", "mbx") ||
+    // Thunderbird-Ordner ohne Endung, am Inhalt erkannt (MboxFileTypeDetector).
+    (file !is LightVirtualFile && !file.isDirectory && !file.name.contains('.') && FileTypeRegistry.getInstance().isFileOfType(file, MboxFileType))
 
 class MboxEditorProvider : FileEditorProvider, DumbAware {
     override fun accept(project: Project, file: VirtualFile) = !file.isDirectory && isMbox(file)
@@ -95,8 +98,9 @@ class MboxEditorProvider : FileEditorProvider, DumbAware {
  */
 class MboxEditor(private val project: Project, private val file: VirtualFile) : UserDataHolderBase(), FileEditor {
     /** Bei der Liste einer Logdatei ([MailLog]) die Datei mit dem Log, sonst die mbox selbst. */
-    private val source: VirtualFile = file.getUserData(MailLog.SOURCE) ?: file
-    private val isLog = source !== file
+    private val folder: VirtualFile? = file.getUserData(MailFolder.SOURCE)
+    private val source: VirtualFile = folder ?: file.getUserData(MailLog.SOURCE) ?: file
+    private val isLog = source !== file && folder == null
     private var entries: List<MboxEntry> = emptyList()
     /** Nicht lokale Dateien (z. B. in einem Archiv) liegen im Speicher, lokale werden gezielt gelesen. */
     private var bytes: ByteArray? = null
@@ -256,10 +260,10 @@ class MboxEditor(private val project: Project, private val file: VirtualFile) : 
             override fun componentResized(e: ComponentEvent) { if (!manualWidths && entries.isNotEmpty()) fitColumns() }
         })
         load()
-        // Ein Log wächst, während die Anwendung läuft: neue Mails kommen dazu (neueste oben).
-        if (isLog) ApplicationManager.getApplication().messageBus.connect(this).subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
+        // Ein Log wächst, während die Anwendung läuft: neue Mails kommen dazu (neueste oben). Im Ordner kommen neue Dateien dazu.
+        if (isLog || folder != null) ApplicationManager.getApplication().messageBus.connect(this).subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
             override fun after(events: List<VFileEvent>) {
-                if (events.none { it.file == source }) return
+                if (events.none { if (folder != null) it.path.startsWith(folder.path + "/") else it.file == source }) return
                 reloadAlarm.cancelAllRequests()
                 reloadAlarm.addRequest({ load() }, RELOAD_DELAY_MS)
             }
@@ -271,7 +275,7 @@ class MboxEditor(private val project: Project, private val file: VirtualFile) : 
     /** Datei (neu) lesen und die Liste füllen. */
     private fun load() {
         ApplicationManager.getApplication().executeOnPooledThread {
-            val result = runCatching {
+            val result = if (folder != null) runCatching { MailFolder.scan(source.toNioPath().toFile()) { cancelled.get() } } else runCatching {
                 val data = if (isLog) unsavedText() ?: source.takeIf { !it.isInLocalFileSystem }?.contentsToByteArray()
                     else source.takeIf { !it.isInLocalFileSystem }?.contentsToByteArray()
                 bytes = data
@@ -292,7 +296,7 @@ class MboxEditor(private val project: Project, private val file: VirtualFile) : 
     })
 
     private fun refreshFromDisk() {
-        VfsUtil.markDirtyAndRefresh(true, false, false, source)
+        VfsUtil.markDirtyAndRefresh(true, folder != null, folder != null, source)
         load()
     }
 
@@ -372,6 +376,9 @@ class MboxEditor(private val project: Project, private val file: VirtualFile) : 
         val props = PropertiesComponent.getInstance()
         props.setValue(KEY_ORDER, (0 until columns.columnCount).joinToString(",") { columns.getColumn(it).modelIndex.toString() })
     }
+
+    /** Stelle einer Mail für die gemerkte Auswahl: Position in der Datei, im Ordner mit Dateipfad. */
+    private fun entryKey(entry: MboxEntry): String = entry.file?.let { "${it.path}|${entry.start}" } ?: entry.start.toString()
 
     private val widthsKey get() = "mailview.mbox.widths." + source.url.hashCode().toUInt().toString(16)
 
@@ -458,8 +465,8 @@ class MboxEditor(private val project: Project, private val file: VirtualFile) : 
     /** Beim Wiederöffnen die zuletzt angesehene Mail wieder auswählen (erkannt an ihrer Position in der Datei). */
     private fun restoreSelection() {
         if (table.selectedRow >= 0) return
-        val start = PropertiesComponent.getInstance().getValue(selectionKey)?.toLongOrNull() ?: return
-        val index = entries.indexOfFirst { it.start == start }.takeIf { it >= 0 } ?: return
+        val key = PropertiesComponent.getInstance().getValue(selectionKey) ?: return
+        val index = entries.indexOfFirst { entryKey(it) == key }.takeIf { it >= 0 } ?: return
         val row = table.convertRowIndexToView(index).takeIf { it >= 0 } ?: return
         table.setRowSelectionInterval(row, row)
         ApplicationManager.getApplication().invokeLater { table.scrollRectToVisible(table.getCellRect(row, 0, true)) }
@@ -547,7 +554,7 @@ class MboxEditor(private val project: Project, private val file: VirtualFile) : 
             ExportAllAction("export.attachments", AllIcons.Actions.Download) { dir -> MailExport.exportAttachments(project, entries, ::read, dir) },
             ExportAllAction("export.eml", AllIcons.Actions.MenuSaveall) { dir -> MailExport.exportEml(project, entries, ::read, dir) },
         )
-        if (isLog) group.add(object : DumbAwareAction(MailViewBundle.message("log.refresh"), null, AllIcons.Actions.Refresh) {
+        if (isLog || folder != null) group.add(object : DumbAwareAction(MailViewBundle.message("log.refresh"), null, AllIcons.Actions.Refresh) {
             override fun actionPerformed(e: AnActionEvent) = refreshFromDisk()
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
         }, com.intellij.openapi.actionSystem.Constraints.FIRST)
@@ -603,7 +610,7 @@ class MboxEditor(private val project: Project, private val file: VirtualFile) : 
 
     private fun selectedEntry(): MboxEntry? = table.selectedRow.takeIf { it >= 0 }?.let { entries[table.convertRowIndexToModel(it)] }
 
-    private fun read(entry: MboxEntry): ByteArray = if (isLog) bytes?.let { MailLog.read(it, entry) } ?: MailLog.read(source.toNioPath(), entry)
+    private fun read(entry: MboxEntry): ByteArray = if (entry.file != null) MailFolder.read(entry) else if (isLog) bytes?.let { MailLog.read(it, entry) } ?: MailLog.read(source.toNioPath(), entry)
         else bytes?.let { MboxIndex.read(it, entry) } ?: MboxIndex.read(source.toNioPath(), entry)
 
     /**
@@ -613,9 +620,9 @@ class MboxEditor(private val project: Project, private val file: VirtualFile) : 
     private fun showPreview() {
         val entry = selectedEntry() ?: return
         // Nach dem Neuladen eines Logs sind es neue Objekte: gleich ist die Mail an derselben Stelle.
-        if (previewEntry?.let { it.start == entry.start && it.end == entry.end } == true) return
+        if (previewEntry?.let { it.start == entry.start && it.end == entry.end && it.file == entry.file } == true) return
         previewEntry = entry
-        PropertiesComponent.getInstance().setValue(selectionKey, entry.start.toString())
+        PropertiesComponent.getInstance().setValue(selectionKey, entryKey(entry))
         val request = ++previewRequest
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = runCatching { MailParser.parse(read(entry)) }

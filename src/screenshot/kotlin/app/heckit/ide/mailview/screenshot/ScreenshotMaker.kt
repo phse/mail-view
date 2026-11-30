@@ -90,6 +90,11 @@ object ScreenshotMaker {
         Thread.sleep(2500)
         shot(frame, File(out, "05-headers.png"))
 
+        // Reiter „Check“: Prüfungen für Mail-Entwickler.
+        edt { FileEditorManager.getInstance(project).setSelectedEditor(file, "mail-view-check") }
+        Thread.sleep(2500)
+        shot(frame, File(out, "06-check.png"))
+
         // Breitenvorschau: dieselbe Mail in Handybreite (Knopf rechts oben zeigt „Handy“).
         edt {
             FileEditorManager.getInstance(project).closeFile(file)
@@ -98,7 +103,7 @@ object ScreenshotMaker {
         Thread.sleep(1500)
         open(project, file)
         Thread.sleep(6000)
-        shot(frame, File(out, "09-phone.png"))
+        shot(frame, File(out, "10-phone.png"))
         edt {
             MailViewSettings.width = MailWidth.DESKTOP
             FileEditorManager.getInstance(project).closeFile(file)
@@ -114,7 +119,7 @@ object ScreenshotMaker {
         // Erst nach dem Öffnen umschalten: MailTabSelector setzt beim Öffnen den Start-Reiter.
         edt { FileEditorManager.getInstance(project).setSelectedEditor(textMail, "text-editor") }
         Thread.sleep(4000)
-        shot(frame, File(out, "07-text.png"))
+        shot(frame, File(out, "08-text.png"))
         edt { FileEditorManager.getInstance(project).closeFile(textMail) }
 
         // mbox: Liste mit Vorschau der zweiten Mail.
@@ -126,7 +131,7 @@ object ScreenshotMaker {
             FileEditorManager.getInstance(project).getEditors(mbox).filterIsInstance<MboxEditor>().first().selectRow(1)
         }
         Thread.sleep(5000)
-        shot(frame, File(out, "06-mbox.png"))
+        shot(frame, File(out, "07-mbox.png"))
         edt { FileEditorManager.getInstance(project).closeFile(mbox) }
 
         mailpit(project, frame, out)
@@ -159,7 +164,7 @@ object ScreenshotMaker {
     private fun mailpit(project: Project, frame: JFrame, out: File) {
         val url = System.getProperty("mailview.screenshots.mailpit", "http://localhost:18030")
         if (runCatching { MailpitClient(url).list(1) }.isFailure) {
-            log.warn("Mail View: Mailpit demo not reachable at $url - run marketplace/mailpit-demo/start.sh; skipping 08-mailpit.png")
+            log.warn("Mail View: Mailpit demo not reachable at $url - run marketplace/mailpit-demo/start.sh; skipping 09-mailpit.png")
             return
         }
         val key = "app.heckit.ide.mailview.mailpitInstances"
@@ -171,7 +176,7 @@ object ScreenshotMaker {
             app.unsetValue(key)
             proj.unsetValue(key)
             MailpitInstances.save(project, MailpitInstance("screenshot", "Riverside Makers", url))
-            val tw = ToolWindowManager.getInstance(project).getToolWindow("Mailpit") ?: error("no Mailpit tool window")
+            val tw = ToolWindowManager.getInstance(project).getToolWindow("Mail View") ?: error("no Mailpit tool window")
             tw.setAnchor(ToolWindowAnchor.RIGHT, null)
             tw.show()
             tw
@@ -185,7 +190,7 @@ object ScreenshotMaker {
         var opened = false
         repeat(20) { if (!opened) { Thread.sleep(500); opened = edt { panel.selectAndOpen(2) } } }
         Thread.sleep(5000)
-        shot(frame, File(out, "08-mailpit.png"))
+        shot(frame, File(out, "09-mailpit.png"))
         edt {
             toolWindow.hide()
             FileEditorManager.getInstance(project).allEditors.map { it.file }.filter { it.path.contains("mail-view") && it.path != project.guessProjectDir()?.path }
@@ -202,7 +207,7 @@ object ScreenshotMaker {
         Thread.sleep(2500)
         edt { (FileEditorManager.getInstance(project).selectedEditor as? MboxEditor)?.selectRow(0) }
         Thread.sleep(5000)
-        shot(frame, File(out, "10-log.png"))
+        shot(frame, File(out, "11-log.png"))
         edt { FileEditorManager.getInstance(project).openFiles.filter { it.getUserData(MailLog.SOURCE) != null }
             .forEach { FileEditorManager.getInstance(project).closeFile(it) } }
     }
@@ -239,7 +244,7 @@ object ScreenshotMaker {
                 "<p>Hi Sam,</p><p>Someone asked to reset your password.</p><p><a href=\"https://example.com/reset\">Reset password</a></p>"),
         ))
         val toolWindow = edt {
-            val tw = ToolWindowManager.getInstance(project).getToolWindow("Mailpit") ?: error("no Mailpit tool window")
+            val tw = ToolWindowManager.getInstance(project).getToolWindow("Mail View") ?: error("no Mailpit tool window")
             tw.setAnchor(ToolWindowAnchor.RIGHT, null)
             tw.show()
             tw
@@ -252,7 +257,7 @@ object ScreenshotMaker {
         var opened = false
         repeat(20) { if (!opened) { Thread.sleep(500); opened = edt { panel.selectAndOpen(0) } } }
         Thread.sleep(5000)
-        shot(frame, File(out, "11-inbox.png"))
+        shot(frame, File(out, "12-inbox.png"))
         edt {
             toolWindow.hide()
             FileEditorManager.getInstance(project).allEditors.map { it.file }.filter { it.path.contains("mail-view") && it.path != project.guessProjectDir()?.path }
@@ -336,7 +341,7 @@ object ScreenshotMaker {
         // Ab der Zugriffszeile vor der Mail zeigen, damit der Betreff (Link) zu sehen ist.
         edt { console.scrollTo(output.indexOf("[20/Nov/2026 09:40:12]")) }
         Thread.sleep(1500)
-        shot(frame, File(out, "12-console.png"))
+        shot(frame, File(out, "13-console.png"))
         // Link anklicken (wie mit der Maus): Die Mail öffnet sich in Mail View.
         edt {
             val editor = (console as com.intellij.execution.impl.ConsoleViewImpl).editor ?: error("no console editor")
@@ -368,7 +373,18 @@ object ScreenshotMaker {
     private fun mailEditor(project: Project, file: VirtualFile) =
         FileEditorManager.getInstance(project).getEditors(file).filterIsInstance<MailPreviewEditor>().first()
 
-    private fun shot(frame: JFrame, file: File) = edt {
+    private fun shot(frame: JFrame, file: File) {
+        // Mitteilungen der Sandbox (z. B. „Cannot update plugin“) gehören nicht ins Bild.
+        edt {
+            val project = com.intellij.openapi.project.ProjectManager.getInstance().openProjects.firstOrNull()
+            com.intellij.notification.NotificationsManager.getNotificationsManager()
+                .getNotificationsOfType(com.intellij.notification.Notification::class.java, project).forEach { it.expire() }
+        }
+        Thread.sleep(800)
+        shotNow(frame, file)
+    }
+
+    private fun shotNow(frame: JFrame, file: File) = edt {
         val root = frame.rootPane
         val image = BufferedImage((root.width * SCALE).toInt(), (root.height * SCALE).toInt(), BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()

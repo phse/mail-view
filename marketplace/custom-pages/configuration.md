@@ -2,10 +2,14 @@
 
 | Type | Extensions | Tabs |
 | --- | --- | --- |
-| EML | `.eml`, `.emlx`, `.mht`, `.mhtml` | Mail, Content, Headers, Text |
-| Outlook MSG | `.msg`, `.oft` | Mail, Content, Headers (binary, no Text tab) |
-| Outlook TNEF | `.tnef`, `winmail.dat` | Mail, Content, Headers (binary, no Text tab) |
-| MBOX | `.mbox`, `.mbx` | Mails (list + preview), Text |
+| EML | `.eml`, `.emlx`, `.mht`, `.mhtml` | Mail, Content, Headers, Check, Text |
+| Outlook MSG | `.msg`, `.oft` | Mail, Content, Headers, Check (binary, no Text tab) |
+| Outlook TNEF | `.tnef`, `winmail.dat` | Mail, Content, Headers, Check (binary, no Text tab) |
+| MBOX | `.mbox`, `.mbx`, Thunderbird folders without extension (recognized by content) | Mails (list + preview), Text |
+
+**Folder as mailbox**: right-click a folder in the project view → *Open Folder as Mailbox* lists all `.eml`/`.emlx`/`.msg` files, Maildir folders (`cur`/`new`) and mbox files below it in the mbox list. The entry shows up when the folder or a subfolder up to two levels down has mail files, a Maildir or Thunderbird `.msf` files.
+
+**Check tab**: hints for mail developers (Gmail clipping above 102 KB, links, images, inbox preview, accessibility, known gaps of mail clients, delivery headers). Mails opened from Mailpit add Mailpit's HTML check (caniemail).
 
 The associations can be changed under *Settings | Editor | File Types*. Text files that contain a mail source show a *Show in Mail View* bar.
 
@@ -56,15 +60,15 @@ When allowed, mails dragged from Apple Mail onto a folder in the project view ar
 
 | Option | Values | Default |
 | --- | --- | --- |
-| Receive mails via SMTP | on / off (also `+` in the Mailpit tool window) | off |
+| Receive mails via SMTP | on / off (also `+` in the Mail View tool window) | off |
 | Port | 1–65535 | 2525 |
 | Accept connections from Docker containers and other computers | on: all network interfaces, containers use `host.docker.internal` / off: only 127.0.0.1 | off |
 
-The server accepts every mail and sends nothing on: no TLS (not offered, so clients stay unencrypted), any or no login (AUTH PLAIN and LOGIN), up to 50 MB per mail. Mails are stored as `.eml` in the IDE's system folder (`mail-view/inbox`, the latest 1,000) and show up in the Mailpit tool window as the tab *IDE*. Each mail gets `Return-Path` and `Received` like from a delivering server; recipients that are only in the SMTP envelope are added as `Bcc`. *Copy Connection Settings…* in the tab copies the settings for Laravel, Symfony, Spring Boot, Django, Rails or Nodemailer. If the port is taken, the tab says so and links to the settings.
+The server accepts every mail and sends nothing on: no TLS (not offered, so clients stay unencrypted), any or no login (AUTH PLAIN and LOGIN), up to 50 MB per mail. Mails are stored as `.eml` in the IDE's system folder (`mail-view/inbox`, the latest 1,000) and show up in the Mail View tool window as the tab *IDE*. Each mail gets `Return-Path` and `Received` like from a delivering server; recipients that are only in the SMTP envelope are added as `Bcc`. *Copy Connection Settings…* in the tab copies the settings for Laravel, Symfony, Spring Boot, Django, Rails or Nodemailer. If the port is taken, the tab says so and links to the settings.
 
 ## Mailpit
 
-Tool window **Mailpit** (right side): one tab per [Mailpit](https://mailpit.axllent.org/) instance, plus *IDE* for the mail server in the IDE. `+` in the header adds a Mailpit instance or turns on the mail server, the gear edits a tab, `−` removes it (the mails stay in Mailpit).
+Tool window **Mail View** (right side): one tab per [Mailpit](https://mailpit.axllent.org/) instance, plus *IDE* for the mail server in the IDE. `+` in the header adds a Mailpit instance or turns on the mail server, the gear edits a tab, `−` removes it (the mails stay in Mailpit).
 
 | Field | Values | Default |
 | --- | --- | --- |

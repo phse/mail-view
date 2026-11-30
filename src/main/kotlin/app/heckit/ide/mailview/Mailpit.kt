@@ -52,7 +52,7 @@ class MailpitAuthException(val status: Int, val withCredentials: Boolean) : java
 }
 
 /**
- * Ein Postfach im Mailpit-Tool-Window: eine Mailpit-Instanz ([MailpitClient]) oder der Mailserver in der IDE ([IdeInbox]).
+ * Ein Postfach im Tool Window Mail View: eine Mailpit-Instanz ([MailpitClient]) oder der Mailserver in der IDE ([IdeInbox]).
  * Alle Aufrufe blockieren, also nicht im EDT.
  */
 interface MailBox {
@@ -71,6 +71,8 @@ interface MailBox {
     fun release(id: String, to: List<String>): Unit = throw UnsupportedOperationException()
     /** Weboberfläche zu einer Mail, null: keine. */
     fun webUrl(id: String): String? = null
+    /** HTML-Prüfung (caniemail) als JSON, null: gibt es hier nicht. */
+    fun htmlCheck(id: String): String? = null
 }
 
 /** Mailpit-Instanz unter [baseUrl] (z. B. `http://localhost:8025`), über deren REST-API. */
@@ -128,6 +130,8 @@ class MailpitClient(baseUrl: String, user: String? = null, password: String? = n
 
     /** Weboberfläche zu einer Mail. */
     override fun webUrl(id: String) = "$baseUrl/view/${encode(id)}"
+
+    override fun htmlCheck(id: String): String = send(get("$api/message/${encode(id)}/html-check")).toString(Charsets.UTF_8)
 
     private fun builder(url: String) = HttpRequest.newBuilder(URI(url)).timeout(TIMEOUT)
         .apply { authorization?.let { header("Authorization", it) } }

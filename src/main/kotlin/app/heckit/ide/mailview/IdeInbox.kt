@@ -362,7 +362,7 @@ internal class InboxStore(private val dir: Path) {
 
 /**
  * Mailserver in der IDE (Settings | Tools | Mail View): nimmt Mails der eigenen Anwendung per SMTP an, ohne Docker und
- * ohne Mailpit, und zeigt sie als Reiter im Mailpit-Tool-Window. Die Mails liegen im Systemordner der IDE.
+ * ohne Mailpit, und zeigt sie als Reiter im Tool Window Mail View. Die Mails liegen im Systemordner der IDE.
  */
 @Service(Service.Level.APP)
 class IdeInbox : MailBox, Disposable {
@@ -435,7 +435,7 @@ class IdeInbox : MailBox, Disposable {
     }
 
     companion object {
-        /** Kennung des Reiters im Mailpit-Tool-Window. */
+        /** Kennung des Reiters im Tool Window Mail View. */
         const val INSTANCE_ID = "ide-inbox"
         const val DEFAULT_PORT = 2525
 
