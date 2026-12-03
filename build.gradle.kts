@@ -307,3 +307,16 @@ tasks.runIde {
 tasks.withType<Zip>().configureEach {
     includeEmptyDirs = false
 }
+
+// Release nie gegen die lokale IDE bauen: Gegen 2026.3 kompiliert landet z. B. FileEditorManager.getInstance auf
+// FileEditorManager.Companion, das ältere IDEs nicht haben (ai-handoff 1.11.1, LatherIt 1.4.0). Vor dem Veröffentlichen
+// local.properties wegbenennen.
+tasks.named("publishPlugin") {
+    // Plain value, not the script variable: doFirst must not reference the script (configuration cache).
+    val localPlatform = platformLocalPath != null
+    doFirst {
+        if (localPlatform) throw GradleException(
+            "platformLocalPath is set (local.properties): rename local.properties and rebuild against platformVersion before publishing."
+        )
+    }
+}
