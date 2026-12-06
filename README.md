@@ -25,6 +25,9 @@ Outlook `.msg`/`.oft`, Apple Mail `.emlx` and `.mht`/`.mhtml` files the way a ma
   *Tablet* (768 px) and *Phone* (375 px) show the message centered at that width; the message is the viewport, so media
   queries of responsive mails apply. The width stays for further mails until the IDE restarts. In *Desktop* width the
   message leaves room on the right, so the buttons don't cover its text.
+- **Zoom**: the toolbar at the top right zooms the message content (50-300 %, steps like Chrome), the header keeps its
+  size; also ⌘+ / ⌘- / ⌘0 and ⌘ + mouse wheel (Ctrl on Windows/Linux). The zoom applies to the open view, also while
+  browsing an mbox or Mailpit; new views start with *Default zoom* from the settings. The PDF export always uses 100 %.
 - **Content**: the decoded HTML or plain text part (switch at the top), read-only, highlighted.
 - **Headers**: at the top format warnings (missing Date/Message-ID/From, unparseable date, unterminated MIME boundary, unknown or mismatching charset, unencoded non-ASCII headers; hints only, the file is never changed), then the SPF, DKIM and DMARC badges, the sending software and *List-Unsubscribe* links, and the delivery path (Received chain from sender to recipient) with time and delay per hop; delays over 5 minutes are red. Below, all header lines of the mail, read-only, header names highlighted.
   For `.msg` these are the transport headers Outlook stores for received mails; drafts and sent
@@ -134,7 +137,7 @@ selected mails from Mail via JavaScript for Automation. macOS asks once for perm
 after clicking the button in *Settings | Tools | Mail View*, never on its own.
 
 **Settings** (*Settings | Tools | Mail View*, also in the right-click menus): appearance on open (last used, IDE
-theme, light, dark), start tab or the last tab per file, plain text instead of HTML, remote content (never, from
+theme, light, dark), default zoom, start tab or the last tab per file, plain text instead of HTML, remote content (never, from
 trusted senders, always), expanded attachment list, reveal unknown attachments instead of opening them. The
 right-click menus only offer *Copy* and the settings instead of the browser or full editor menu.
 
@@ -235,7 +238,7 @@ If the sandbox asks on the first run, confirm "Trust Project" once and run the c
 | `AttachmentChip.kt` | Attachment tiles: file type icon, click menu with modifier shortcuts, drag image |
 | `MailSource.kt` | Parses in the background and again after edits (unsaved document or file bytes) |
 | `MailHtmlRenderer.kt` | HTML page of the *Mail* tab: header, message in a sandboxed iframe, CSP, dark display |
-| `MailPreviewEditor.kt` | *Mail* tab (JCEF), scrolling, remote content banner, attachments, *Dark* and width switches |
+| `MailPreviewEditor.kt` | *Mail* tab (JCEF), scrolling, zoom, remote content banner, attachments, *Dark* and width switches |
 | `ViewToggles.kt` | Floating HTML/Text, Light/Dark and Desktop/Tablet/Phone buttons |
 | `MailViewSettings.kt` | Settings shared by all projects (dark display) |
 | `MailContentEditor.kt` | *Content* tab (read-only editor, HTML/Text switch) |

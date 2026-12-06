@@ -42,6 +42,11 @@ class MailViewConfigurable : BoundConfigurable(MailViewBundle.message("settings.
             comboBox(MailViewSettings.Appearance.entries, textListCellRenderer { MailViewBundle.message("settings.appearance." + it!!.name.lowercase()) })
                 .bindItem(MailViewSettings::appearance.toNullableProperty())
         }
+        row(MailViewBundle.message("settings.zoom")) {
+            comboBox(MailViewSettings.ZOOM_STEPS, textListCellRenderer { "$it %" })
+                .bindItem(MailViewSettings::zoom.toNullableProperty())
+                .comment(MailViewBundle.message("settings.zoom.comment"))
+        }
         lateinit var remember: Cell<JCheckBox>
         row {
             remember = checkBox(MailViewBundle.message("settings.rememberTab")).bindSelected(MailViewSettings::rememberTab)

@@ -53,6 +53,7 @@ object ScreenshotMaker {
     }
 
     private fun run(project: Project, out: File) {
+        System.getProperty("mailview.zoomtest")?.let { return zoomTest(project, out, File(it)) }
         val frame = edt { WindowManager.getInstance().getFrame(project) } ?: error("no frame")
         val previousDark = MailViewSettings.dark
         val laf = LafManager.getInstance()
@@ -356,6 +357,53 @@ object ScreenshotMaker {
         if (!opened) log.error("Mail View: console link did not open the mail")
         edt { FileEditorManager.getInstance(project).selectedFiles.filter { it.name.startsWith("Password reset") }
             .forEach { FileEditorManager.getInstance(project).closeFile(it) } }
+    }
+
+    /**
+     * Zoom-Diagnose: Mail öffnen, scrollen, schnell hintereinander zoomen; dabei alle 30 ms den Frame malen und den
+     * Zustand (Scrollwert, Seitenhöhe) ins Log schreiben.
+     */
+    private fun zoomTest(project: Project, out: File, mailFile: File) {
+        val frame = edt { WindowManager.getInstance().getFrame(project) } ?: error("no frame")
+        MailViewSettings.zoom = 100
+        val vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByIoFile(mailFile) ?: error("no $mailFile")
+        edt { frame.extendedState = JFrame.NORMAL; frame.setBounds(60, 40, 1280, 860) }
+        Thread.sleep(1500)
+        open(project, vf)
+        Thread.sleep(5000)
+        val editor = edt { mailEditor(project, vf) }
+        edt { editor.scrollBarForTest.value = 1100 }
+        Thread.sleep(800)
+        val t0 = System.currentTimeMillis()
+        val recording = java.util.concurrent.atomic.AtomicBoolean(true)
+        var n = 0
+        val recorder = Thread {
+            while (recording.get()) {
+                val i = n++
+                val t = System.currentTimeMillis() - t0
+                edt {
+                    log.info("zoomtest frame $i t=$t ${editor.debugState()}")
+                    val root = frame.rootPane
+                    val image = BufferedImage(root.width, root.height, BufferedImage.TYPE_INT_RGB)
+                    val g = image.createGraphics(); root.paint(g); g.dispose()
+                    ImageIO.write(image, "png", File(out, "z_%04d.png".format(i)))
+                }
+                Thread.sleep(30)
+            }
+        }.apply { start() }
+        fun steps(dir: Int, count: Int, gap: Long) = repeat(count) { edt { log.info("zoomtest step $dir"); editor.zoomStep(dir) }; Thread.sleep(gap) }
+        Thread.sleep(300)
+        steps(1, 1, 1500)
+        steps(-1, 1, 1500)
+        steps(1, 3, 90); Thread.sleep(1500)
+        steps(-1, 3, 90); Thread.sleep(1500)
+        steps(1, 5, 40); Thread.sleep(1500)
+        steps(-1, 5, 40); Thread.sleep(1500)
+        steps(1, 8, 120); Thread.sleep(1500)
+        steps(-1, 8, 120); Thread.sleep(2000)
+        recording.set(false)
+        recorder.join()
+        File(out, "done").writeText("ok")
     }
 
     private fun theme(laf: LafManager, dark: Boolean) {

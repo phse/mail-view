@@ -19,6 +19,9 @@ object MailHtmlRenderer {
         const f = document.querySelector('iframe');
         const narrow = document.querySelector('.content').classList.contains('narrow');
         let loaded = false;
+        // Nach einem Zoom: Element oben im Sichtbereich und die Stelle darin (Anteil seiner Höhe); fit() meldet einmal,
+        // wo es jetzt steht (Seiten-Y), damit Swing dorthin scrollt.
+        let zoomAnchor = null;
         function fit() {
           const d = f.contentDocument;
           if (!loaded || !d || !d.documentElement) return;
@@ -41,7 +44,8 @@ object MailHtmlRenderer {
           // Nicht documentElement.scrollHeight: Das ist mindestens so hoch wie das Fenster, und das hat noch die Höhe der
           // vorigen Fassung - nach „Nur Text“ bliebe unten leerer Raum.
           const c = document.querySelector('.content').getBoundingClientRect();
-          reportHeight(Math.ceil(c.bottom + scrollY), Math.round(c.top + scrollY));
+          reportHeight(Math.ceil(c.bottom + scrollY), Math.round(c.top + scrollY), anchorY());
+          zoomAnchor = null;
         }
         f.addEventListener('load', () => {
           loaded = true;
@@ -50,6 +54,37 @@ object MailHtmlRenderer {
           f.contentDocument.querySelectorAll('img').forEach(i => i.addEventListener('load', fit));
         });
         addEventListener('resize', fit);
+        // Zoom ohne Neuladen, nur der Mailinhalt: Das iframe behält seine Breite, sein Inhalt wird größer.
+        // Höhe erst auf 0: Sonst ist der Inhalt nach dem Verkleinern mindestens so hoch wie das alte iframe (scrollHeight
+        // zählt den Viewport mit) und die Seite wächst bei jedem Hin und Her. Im selben Skriptlauf gezeichnet wird nichts.
+        // y: Seiten-Y oben im Sichtbereich, von Swing; scrollt die Seite selbst (sehr lange Mails), kennt nur sie es (-1).
+        // Gemerkt wird das Element an dieser Stelle, nicht ein Abstand: Beim Zoomen bricht der Text neu um, ein mit dem
+        // Zoom multiplizierter Abstand landete weiter oben in der Mail.
+        window.mvZoom = (z, y) => {
+          if (y < 0) y = scrollY;
+          const old = parseFloat(f.style.zoom) || 1;
+          const frameTop = f.getBoundingClientRect().top + scrollY;
+          const d = f.contentDocument;
+          zoomAnchor = { y };
+          if (d && y > frameTop) {
+            const iy = (y - frameTop) / old;
+            const el = d.elementFromPoint(Math.max(1, d.documentElement.clientWidth * 0.3), iy) || d.body;
+            const r = el && el.getBoundingClientRect();
+            if (r && r.height > 0) zoomAnchor = { el, ratio: (iy - r.top) / r.height };
+          }
+          f.style.zoom = z; f.style.height = '0px'; fit();
+        };
+        // Neue Lage des gemerkten Elements; im Kopf (über dem Mailinhalt) bleibt die Stelle, -1 ohne Zoom.
+        function anchorY() {
+          if (!zoomAnchor) return -1;
+          if (!zoomAnchor.el) return zoomAnchor.y;
+          const z = parseFloat(f.style.zoom) || 1;
+          const r = zoomAnchor.el.getBoundingClientRect();
+          return Math.round(f.getBoundingClientRect().top + scrollY + (r.top + zoomAnchor.ratio * r.height) * z);
+        }
+        // Erkennungszeichen links oben (3 px, Farbe fast wie der Kopf): Swing sieht daran, dass Chromium das Bild nach
+        // dem Zoomen geliefert hat.
+        window.mvMark = color => { document.getElementById('mv-mark').style.background = color; };
         new ResizeObserver(fit).observe(document.querySelector('header'));
     """
 
@@ -85,7 +120,8 @@ object MailHtmlRenderer {
           const doc = root.ownerDocument;
           if (!doc.getElementById('mv-find-style')) {
             const s = doc.createElement('style'); s.id = 'mv-find-style';
-            s.textContent = 'mark.mv-hit{background:#ffe066;color:#000;border-radius:2px}mark.mv-cur{background:#ff9632}';
+            s.textContent = 'mark.mv-hit{background:#ffe066;color:#000;border-radius:2px}mark.mv-cur{background:#ff9632}' +
+              '@media print{mark.mv-hit{background:none;color:inherit}}';
             (doc.head || doc.documentElement).appendChild(s);
           }
           const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n =>
@@ -114,7 +150,9 @@ object MailHtmlRenderer {
           if (m) {
             m.classList.add('mv-cur');
             const inner = m.ownerDocument !== document;
-            top = m.getBoundingClientRect().top + (inner ? f.getBoundingClientRect().top : 0) + scrollY;
+            // Im iframe zählen die Maße ungezoomt, außen gezoomt.
+            const z = inner ? (parseFloat(f.style.zoom) || 1) : 1;
+            top = m.getBoundingClientRect().top * z + (inner ? f.getBoundingClientRect().top : 0) + scrollY;
             if (document.documentElement.style.overflow === 'auto') m.scrollIntoView({ block: 'center' });
           }
           console.log('mail-view:find=' + (current + 1) + '/' + hits.length + '/' + Math.round(top));
@@ -156,9 +194,10 @@ object MailHtmlRenderer {
      * einem Tablet/Handy (CSS-Pixel) mittig auf grauem Grund; das iframe ist dann der Viewport, Media Queries greifen.
      * Breitere, nicht responsive Mails werden wie in Mail-Apps auf die Breite verkleinert. [gutter]: rechts so viel Platz
      * (CSS-Pixel) frei lassen, dass die schwebenden Knöpfe den Mailtext in voller Breite nicht verdecken.
+     * [zoom]: Mailinhalt (iframe) vergrößern, 1.0 = 100 %; der Kopf bleibt. Später per `mvZoom(z, y)` ohne Neuladen änderbar.
      */
     fun render(mail: ParsedMail, allowRemote: Boolean, heightCallback: String = "", dark: Boolean = false, plainText: Boolean = false,
-               width: Int? = null, gutter: Int = 0): String {
+               width: Int? = null, gutter: Int = 0, zoom: Double = 1.0): String {
         val bg = ColorUtil.toHtmlColor(UIUtil.getPanelBackground())
         val fg = ColorUtil.toHtmlColor(UIUtil.getLabelForeground())
         val muted = ColorUtil.toHtmlColor(UIUtil.getContextHelpForeground())
@@ -214,6 +253,7 @@ object MailHtmlRenderer {
               .content.narrow .frame { width: ${width ?: 0}px; max-width: 100%; margin: 0 auto; border-radius: 8px; overflow: hidden;
                                        box-shadow: ${if (dark) "0 0 0 1px rgba(255, 255, 255, 0.10)" else "0 0 0 1px rgba(0, 0, 0, 0.10), 0 6px 20px rgba(0, 0, 0, 0.12)"}; }
               @media print {
+                iframe { zoom: 1 !important; }
                 html, header { background: #fff !important; }
                 body, header, th, .addr { color: #000 !important; }
                 iframe { filter: none !important; }
@@ -222,9 +262,10 @@ object MailHtmlRenderer {
               }
               ${if (dark) DARK_FRAME else ""}
             </style></head><body>
+            <div id="mv-mark" style="position: fixed; left: 0; top: 0; width: 3px; height: 3px; pointer-events: none; background: $bg"></div>
             <header><div class="top"><h1>${esc(subject)}</h1>${if (SHOW_COMPOSE) actions() else ""}</div><table>$rows</table></header>
-            <div class="content${if (width != null) " narrow" else if (gutter > 0) " gutter" else ""}"><div class="frame"><iframe scrolling="no" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcdoc="${attr(body(mail, dark, plainText))}"></iframe></div></div>
-            <script>function reportHeight(h, top) { $heightCallback }
+            <div class="content${if (width != null) " narrow" else if (gutter > 0) " gutter" else ""}"><div class="frame"><iframe style="zoom: $zoom" scrolling="no" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcdoc="${attr(body(mail, dark, plainText))}"></iframe></div></div>
+            <script>function reportHeight(h, top, anchor) { $heightCallback }
 $FIT_SCRIPT
 $ACTION_SCRIPT
 $FIND_SCRIPT</script>

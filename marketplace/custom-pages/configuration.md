@@ -24,11 +24,14 @@ The associations can be changed under *Settings | Editor | File Types*. Text fil
 | Option | Values | Default |
 | --- | --- | --- |
 | Open mails in | Last used / IDE theme / Light / Dark | Last used |
+| Default zoom | 50 % – 300 % (steps like Chrome) | 100 % |
 | Remember the last tab per file | on / off | off |
 | Open mails on tab | Mail / Content / Headers (ignored if the last tab is remembered; mbox files always open on the list) | Mail |
 | Show the plain text version instead of HTML | on / off (only for mails with both, can be switched per mail) | off |
 
 The buttons at the top right of a mail switch HTML / Plain Text, Light / Dark and the width: *Desktop* (full width), *Tablet* (768 px) and *Phone* (375 px). The mail is then the viewport, so media queries of responsive mails apply. The width stays for further mails until the IDE restarts.
+
+The zoom buttons next to them (also ⌘+ / ⌘- / ⌘0 and ⌘ + mouse wheel, Ctrl on Windows/Linux) zoom the message content of the open view, also while browsing an mbox or Mailpit; the header keeps its size. New views start with *Default zoom*. The PDF export always uses 100 %.
 
 **Remote content**
 

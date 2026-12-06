@@ -67,6 +67,8 @@ dependencies {
 }
 
 intellijPlatform {
+    // Zoom-Diagnose in eigener Sandbox, damit eine offene Test-Sandbox weiterlaufen kann.
+    if (providers.gradleProperty("zoomtest").isPresent) sandboxContainer = layout.projectDirectory.dir(".intellijPlatform/sandbox-zoomtest")
     pluginConfiguration {
         version = providers.gradleProperty("pluginVersion")
         ideaVersion {
@@ -74,6 +76,13 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.5.0</h3>
+            <ul>
+              <li><b>Zoom</b> the mail content: buttons at the top right, ⌘+ / ⌘- (Ctrl on Windows/Linux) or ⌘ + mouse wheel;
+                  click the percentage or press ⌘0 to reset. The header keeps its size. The zoom applies to the open view, also
+                  while browsing an mbox or Mailpit; new views start with the <i>Default zoom</i> from the settings.
+                  PDF export stays at 100 %.</li>
+            </ul>
             <h3>1.4.0</h3>
             <ul>
               <li><b>Check tab</b>: Gmail clipping above 102 KB, links whose text shows another address, links and images on localhost
@@ -293,6 +302,7 @@ tasks.runIde {
         dependsOn(prepareScreenshotProject)
         args(screenshotProjectDir)
         jvmArgs("-Dmailview.screenshots=${file(screenshotDir).absolutePath}")
+        providers.gradleProperty("zoomtest").orNull?.let { jvmArgs("-Dmailview.zoomtest=$it", "-Didea.trust.all.projects=true") }
     } else {
         // ./gradlew runIde -PopenProject=/pfad/zum/projekt öffnet direkt ein Projekt in der Sandbox.
         providers.gradleProperty("openProject").orNull?.let { args(it) }

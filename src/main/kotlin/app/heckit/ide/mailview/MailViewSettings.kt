@@ -74,6 +74,14 @@ object MailViewSettings {
     /** Breite der Vorschau, zuletzt umgeschaltet; nur bis zum IDE-Neustart, damit später keine Mail unerwartet schmal erscheint. */
     @Volatile var width: MailWidth = MailWidth.DESKTOP
 
+    /** Zoomstufen des Mailinhalts in Prozent wie in Chrome. */
+    val ZOOM_STEPS = listOf(50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300)
+
+    /** Standard-Zoom des Mailinhalts in Prozent, mit dem jede Ansicht startet; der Zoom per Leiste gilt nur für die Ansicht. */
+    var zoom: Int
+        get() = PropertiesComponent.getInstance().getInt(ZOOM_KEY, 100).takeIf { it in ZOOM_STEPS } ?: 100
+        set(value) = PropertiesComponent.getInstance().setValue(ZOOM_KEY, value, 100)
+
     /** Textfassung statt HTML zeigen, wenn die Mail beide hat. */
     var preferText: Boolean
         get() = PropertiesComponent.getInstance().getBoolean(PREFER_TEXT_KEY, false)
@@ -124,6 +132,7 @@ object MailViewSettings {
         get() = PropertiesComponent.getInstance().getBoolean(INBOX_NETWORK_KEY, false)
         set(value) = PropertiesComponent.getInstance().setValue(INBOX_NETWORK_KEY, value, false)
 
+    private const val ZOOM_KEY = "app.heckit.ide.mailview.zoom"
     private const val INBOX_KEY = "app.heckit.ide.mailview.inbox"
     private const val INBOX_PORT_KEY = "app.heckit.ide.mailview.inboxPort"
     private const val INBOX_NETWORK_KEY = "app.heckit.ide.mailview.inboxNetwork"

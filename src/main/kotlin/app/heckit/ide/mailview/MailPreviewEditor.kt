@@ -1,6 +1,8 @@
 package app.heckit.ide.mailview
 
 import com.intellij.icons.AllIcons
+import com.intellij.ui.ColorUtil
+import com.intellij.ide.ActivityTracker
 import com.intellij.ide.projectView.ProjectView
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.ide.BrowserUtil
@@ -10,6 +12,7 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CustomShortcutSet
+import com.intellij.openapi.actionSystem.KeyboardShortcut
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.Separator
@@ -34,6 +37,7 @@ import com.intellij.openapi.ui.JBMenuItem
 import com.intellij.openapi.ui.JBPopupMenu
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.util.text.StringUtil
@@ -68,6 +72,7 @@ import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.Transferable
 import java.awt.datatransfer.UnsupportedFlavorException
 import java.awt.event.KeyAdapter
+import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -189,6 +194,30 @@ class MailPreviewEditor(
     private var contentTop = 0
     /** Breite der Vorschau (Desktop, Tablet, Handy); zuletzt gewählt gilt für weitere Mails bis zum IDE-Neustart. */
     private var width = MailViewSettings.width
+    /** Vergrößerung des Mailinhalts in Prozent; gilt für diese Ansicht (auch beim Blättern), Start mit dem Standard aus den Einstellungen. */
+    private var zoom = MailViewSettings.zoom
+    /**
+     * Beim Zoomen liegt ein Bild der Ansicht fest über ihr, bis Chromium in der neuen Größe gezeichnet hat: Swing
+     * scrollt sonst schon an die neue Stelle, während der Browser noch das alte Bild zeigt (springt für ein Bild).
+     */
+    private var zoomFreeze = false
+    private val zoomFreezeTimeout = Timer(700) { zoomDone() }.apply { isRepeats = false }
+    /** Ein Zoom-Schritt ist an die Seite geschickt, sein Bild steht noch aus; [sentZoom] ist sein Wert. */
+    private var zoomInFlight = false
+    private var sentZoom = 100
+    /** Leiste mit dem Zoom, für die sofortige Anzeige des neuen Werts. */
+    private var zoomToolbar: com.intellij.openapi.actionSystem.ActionToolbar? = null
+    /** Verkleinertes Bild des sichtbaren Browserteils beim letzten Abfragen und wie oft es gleich blieb. */
+    private var lastFrame: IntArray? = null
+    private var stableFrames = 0
+    /** Der sichtbare Teil hat sich seit dem Scrollen nach dem Zoom geändert (neues Bild kam an). */
+    private var frameChanged = false
+    /** Zähler der Zoom-Schritte; seine Farbe ([markColor]) setzt die Seite links oben, sobald Swing gescrollt hat. */
+    private var zoomGeneration = 0
+    /** Fragt das Bild des Browsers ab, bis das Erkennungszeichen des letzten Schritts darin steht. */
+    private val markPoll = Timer(16) { checkMark() }
+    /** Aufgelaufene Mausrad-Drehung mit Cmd/Ctrl; Trackpads liefern viele kleine Schritte. */
+    private var wheelZoom = 0.0
     private val toggles = ViewToggles({ togglePlainText() }, { toggleDark() }, { toggleWidth() })
     /** Ziel des Links unter dem Mauszeiger, unten links wie in Browsern (Chromium meldet es als Statustext). */
     private val linkStatus = object : JBLabel() {
@@ -267,14 +296,24 @@ class MailPreviewEditor(
             val toolbar = ActionManager.getInstance().createActionToolbar("MailView.Mail", DefaultActionGroup(SaveEmlAction(), SavePdfAction(), OpenInMailAppAction()), true)
             toolbar.targetComponent = scrollPane
             val bar = BorderLayoutPanel().addToCenter(toolbar.component)
+            // Rechts der Zoom, in Listen danach „Im Tab öffnen“ und ganz außen das Blättern.
+            val zoomOut = ZoomAction(-1)
+            val zoomIn = ZoomAction(1)
+            val zoomReset = ZoomResetAction()
+            val rightGroup = DefaultActionGroup(zoomOut, zoomReset, zoomIn)
+            // Kürzel über eigene, immer aktive Aktionen: Am Ende der Stufen (oder bei 100 %) sind die Knöpfe grau, die Taste
+            // ginge dann an die IDE weiter (⌘0 klappt sonst im Projektbaum zu, ⌘+/⌘− faltet Code).
+            ZoomShortcut { stepZoom(1) }.registerCustomShortcutSet(zoomShortcuts(KeyEvent.VK_EQUALS, KeyEvent.VK_PLUS, KeyEvent.VK_ADD), root, this)
+            ZoomShortcut { stepZoom(-1) }.registerCustomShortcutSet(zoomShortcuts(KeyEvent.VK_MINUS, KeyEvent.VK_SUBTRACT), root, this)
+            ZoomShortcut { setZoom(100) }.registerCustomShortcutSet(zoomShortcuts(KeyEvent.VK_0, KeyEvent.VK_NUMPAD0), root, this)
+            val right = ActionManager.getInstance().createActionToolbar("MailView.MailList", rightGroup, true)
+            right.targetComponent = scrollPane
+            zoomToolbar = right
+            bar.addToRight(right.component)
             controls?.let { controls ->
-                // Rechts: „Im Tab öffnen“ und ganz außen das Blättern.
                 val previous = NavigateAction(controls, -1)
                 val next = NavigateAction(controls, 1)
-                val right = ActionManager.getInstance().createActionToolbar("MailView.MailList",
-                    DefaultActionGroup(OpenInTabAction(controls), Separator.getInstance(), previous, PositionAction(controls), next), true)
-                right.targetComponent = scrollPane
-                bar.addToRight(right.component)
+                rightGroup.addAll(Separator.getInstance(), OpenInTabAction(controls), Separator.getInstance(), previous, PositionAction(controls), next)
                 // ↑/↓ blättern auch, wenn der Fokus in der Vorschau liegt (in der Liste macht das die Tabelle selbst).
                 previous.registerCustomShortcutSet(CustomShortcutSet(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0)), root, this)
                 next.registerCustomShortcutSet(CustomShortcutSet(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0)), root, this)
@@ -372,10 +411,176 @@ class MailPreviewEditor(
             listOf(browserHost, browser.component, scrollContent, scrollPane.viewport).forEach { it.background = background }
             scrollPane.verticalScrollBar.value = 0
             // In voller Breite rechts Platz für die Knöpfe lassen, sonst liegen sie über dem Mailtext.
-            val gutter = if (width.pixels == null) ((toggles.preferredSize.width + JBUI.scale(6)) / JBUIScale.scale(1f)).toInt() else 0
-            browser.loadHTML(MailHtmlRenderer.render(parsed, allowRemote, "console.log('$HEIGHT_PREFIX' + h + ',' + top)", dark, plainText, width.pixels, gutter))
+            browser.loadHTML(MailHtmlRenderer.render(parsed, allowRemote, "console.log('$HEIGHT_PREFIX' + h + ',' + top + ',' + anchor)", dark, plainText,
+                width.pixels, gutter(), zoom / 100.0))
         }
         else showText(parsed.text ?: StringUtil.stripHtml(parsed.html ?: "", true))
+    }
+
+    /** Platz rechts für die Knöpfe (CSS-Pixel, nur in voller Breite). */
+    private fun gutter(): Int =
+        if (width.pixels == null) ((toggles.preferredSize.width + JBUI.scale(6)) / JBUIScale.scale(1f)).toInt() else 0
+
+    /**
+     * Zoom ändern, ohne die Seite neu zu laden; die Stelle oben im Sichtbereich bleibt oben. Die Seite meldet danach
+     * ihre Höhe samt dieser Stelle (ungezoomt, ab Beginn des Mailinhalts) zurück, siehe [applyZoomAnchor].
+     */
+    private fun setZoom(percent: Int) {
+        val target = percent.coerceIn(ZOOM_STEPS.first(), ZOOM_STEPS.last())
+        if (target == zoom || mail == null || loading) return
+        zoom = target
+        // Anzeige „125 %“ sofort nachziehen, auch nach Mausrad und Tastenkürzel.
+        zoomToolbar?.updateActionsAsync()
+        ActivityTracker.getInstance().inc()
+        // Läuft noch ein Schritt, erst danach den neuesten Stand schicken: Zwischengrößen kämen sonst als verspätete
+        // Bilder nach dem letzten an (schnelles Mausrad).
+        if (!zoomInFlight) sendZoom()
+    }
+
+    private fun sendZoom() {
+        // Scrollt Swing, kennt nur Swing die Stelle; scrollt die Seite selbst (sehr lang), ermittelt sie das Skript.
+        val y = if (pageHeight in 1..MAX_SWING_HEIGHT) maxOf(0, scrollPane.verticalScrollBar.value - browserHost.y) else -1
+        startZoomFreeze()
+        zoomInFlight = true
+        sentZoom = zoom
+        browser?.cefBrowser?.executeJavaScript("window.mvZoom && mvZoom(${zoom / 100.0}, $y)", "", 0)
+    }
+
+    /** Ein Schritt ist im Bild: nächsten schicken, falls inzwischen weiter gezoomt wurde, sonst das feste Bild weg. */
+    private fun zoomDone() {
+        zoomInFlight = false
+        markPoll.stop()
+        if (zoom != sentZoom && mail != null && !loading) sendZoom() else endZoomFreeze()
+    }
+
+    private fun startZoomFreeze() {
+        zoomFreezeTimeout.restart()
+        if (zoomFreeze) return
+        if (scrollPane.width <= 0 || scrollPane.height <= 0) return
+        val image = UIUtil.createImage(scrollPane, scrollPane.width, scrollPane.height, BufferedImage.TYPE_INT_ARGB)
+        val g = image.createGraphics()
+        scrollPane.paint(g)
+        g.dispose()
+        fadeTimer.stop()
+        snapshot = image
+        snapshotArea = null
+        snapshotAlpha = 1f
+        snapshotLayer.isVisible = true
+        zoomFreeze = true
+    }
+
+    /** Ohne Überblenden weg: Altes und neues Bild unterscheiden sich in der Größe, überblendet sähe man beide doppelt. */
+    private fun endZoomFreeze() {
+        markPoll.stop()
+        zoomInFlight = false
+        if (!zoomFreeze) return
+        zoomFreeze = false
+        zoomFreezeTimeout.stop()
+        snapshot = null
+        snapshotLayer.isVisible = false
+        togglesHost.doLayout()
+        togglesHost.repaint()
+    }
+
+    /**
+     * Nach dem Zoomen an dieselbe Stelle der Mail: [target] ist die Seiten-Y, die oben im Sichtbereich stehen soll.
+     * Wird die Seite dabei zu lang für Swing (oder wieder kurz genug), wechselt das Scrollen zwischen Swing und Seite.
+     * Danach setzt die Seite das Erkennungszeichen; erst wenn es im Bild steht, kommt das feste Bild weg.
+     */
+    private fun applyZoomAnchor(target: Int) {
+        val generation = ++zoomGeneration
+        val mark = "mvMark('${ColorUtil.toHtmlColor(markColor(generation))}')"
+        // Die Scrollpane ist die Validierungswurzel; erst danach kennt der Balken die neue Höhe und der Browser seine
+        // neue Größe - bevor die Seite scrollt bzw. das Zeichen gesetzt wird.
+        scrollPane.validate()
+        // Scrollt die Seite selbst, kommt die neue (kleinere) Fenstergröße erst verzögert bei Chromium an; vorher
+        // begrenzte die alte Größe das Scrollen und die Stelle lag weiter oben. Darum warten, bis so weit gescrollt werden kann.
+        if (pageHeight > MAX_SWING_HEIGHT) browser?.cefBrowser?.executeJavaScript(
+            "(function go(n) { if (document.documentElement.scrollHeight - innerHeight >= $target || n > 30) { scrollTo(0, $target); $mark } " +
+                "else requestAnimationFrame(() => go(n + 1)) })(0)", "", 0)
+        else {
+            scrollPane.verticalScrollBar.value = browserHost.y + target
+            browser?.cefBrowser?.executeJavaScript(mark, "", 0)
+        }
+        lastFrame = visibleFrame()
+        stableFrames = 0
+        frameChanged = false
+        if (zoomFreeze) markPoll.start()
+    }
+
+    /** Hintergrund des Kopfs mit leicht verschobenem Blau, abwechselnd nach oben und unten: so von Auge nicht zu sehen. */
+    private fun markColor(generation: Int): Color {
+        val bg = UIUtil.getPanelBackground()
+        val blue = if (bg.blue >= 8) bg.blue - if (generation % 2 == 0) 6 else 0 else bg.blue + if (generation % 2 == 0) 6 else 0
+        return Color(bg.red, bg.green, blue)
+    }
+
+    /**
+     * Pixel links oben aus dem Bild des Browsers lesen; steht dort das Zeichen des letzten Schritts und bleibt der
+     * sichtbare Teil [STABLE_POLLS] Abfragen lang gleich, ist das Bild fertig. Nur das Zeichen reichte nicht: Danach kamen teils
+     * noch verspätete Bilder einer Zwischengröße oder ein noch leerer Bereich (Seite scrollt selbst).
+     */
+    private fun checkMark() {
+        val component = browser?.cefBrowser?.uiComponent ?: return zoomDone()
+        val image = BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB)
+        val g = image.createGraphics()
+        g.clipRect(0, 0, 2, 2)
+        component.paint(g)
+        g.dispose()
+        val blue = Color(image.getRGB(0, 0)).blue
+        val expected = markColor(zoomGeneration).blue
+        val other = markColor(zoomGeneration + 1).blue
+        val marked = Math.abs(blue - expected) < Math.abs(blue - other)
+        val frame = visibleFrame()
+        val same = frame != null && lastFrame?.contentEquals(frame) == true
+        if (!same) frameChanged = true
+        stableFrames = if (same) stableFrames + 1 else 0
+        lastFrame = frame
+        if (ZOOM_DEBUG) LOG.info("zoomtest mark blue=$blue expected=$expected marked=$marked stable=$stableFrames changed=$frameChanged")
+        // Scrollt die Seite selbst (sehr lang), kam das Zeichen im Test nicht zuverlässig an; dort zählt nur, dass ein
+        // neues Bild kam und es eine Weile gleich blieb.
+        val selfScroll = pageHeight > MAX_SWING_HEIGHT
+        // Einfarbig = Chromium hat den Bereich noch nicht gezeichnet (nach dem Wechsel des Scrollens zwischen Seite und Swing).
+        val blank = frame == null || frame.all { it == frame[0] }
+        if (!blank && stableFrames >= STABLE_POLLS && (marked || selfScroll && frameChanged)) zoomDone()
+    }
+
+    /** Sichtbarer Teil des Browsers, auf ein Zehntel verkleinert, als Pixel zum Vergleichen. */
+    private fun visibleFrame(): IntArray? {
+        val component = browser?.cefBrowser?.uiComponent ?: return null
+        val area = SwingUtilities.convertRectangle(browserHost, browserHost.visibleRect, component)
+        if (area.isEmpty) return null
+        val w = maxOf(1, area.width / 10)
+        val h = maxOf(1, area.height / 10)
+        val image = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
+        val g = image.createGraphics()
+        g.scale(0.1, 0.1)
+        g.translate(-area.x, -area.y)
+        g.clipRect(area.x, area.y, area.width, area.height)
+        component.paint(g)
+        g.dispose()
+        return image.getRGB(0, 0, w, h, null, 0, w)
+    }
+
+    /** Nur für den Zoom-Test im Screenshot-Helfer. */
+    internal fun zoomStep(direction: Int) = stepZoom(direction)
+    internal val scrollBarForTest get() = scrollPane.verticalScrollBar
+    internal fun debugState() = "zoom=$zoom bar=${scrollPane.verticalScrollBar.value}/${scrollPane.verticalScrollBar.maximum} " +
+        "page=$pageHeight host=${browserHost.y}+${browserHost.height} top=$contentTop freeze=$zoomFreeze loading=$loading snap=${snapshot != null}"
+
+    /** Nächste Stufe nach oben bzw. unten (wie Browser: 90, 100, 110, 125 …). */
+    private fun stepZoom(direction: Int) {
+        val next = if (direction > 0) ZOOM_STEPS.firstOrNull { it > zoom } else ZOOM_STEPS.lastOrNull { it < zoom }
+        next?.let(::setZoom)
+    }
+
+    /** Cmd bzw. Strg mit der Taste; Cmd/Strg+Umschalt dazu, weil „+“ auf US-Tastaturen Umschalt+= ist. */
+    private fun zoomShortcuts(vararg keys: Int): CustomShortcutSet {
+        val modifier = if (SystemInfo.isMac) InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK
+        return CustomShortcutSet(*keys.flatMap { key ->
+            listOf(KeyboardShortcut(KeyStroke.getKeyStroke(key, modifier), null),
+                KeyboardShortcut(KeyStroke.getKeyStroke(key, modifier or InputEvent.SHIFT_DOWN_MASK), null))
+        }.toTypedArray())
     }
 
     private fun showText(text: String) {
@@ -716,11 +921,14 @@ class MailPreviewEditor(
                     ApplicationManager.getApplication().invokeLater { showFindResult(parts) }
                     return true
                 }
-                val values = message?.removePrefix(HEIGHT_PREFIX)?.takeIf { it != message }?.split(',')?.map { it.toDoubleOrNull()?.toInt() ?: 0 } ?: return false
+                val values = message?.removePrefix(HEIGHT_PREFIX)?.takeIf { it != message }?.split(',')?.map { it.toDoubleOrNull() ?: 0.0 } ?: return false
                 ApplicationManager.getApplication().invokeLater {
-                    contentTop = values.getOrElse(1) { 0 }
-                    updatePageHeight(values[0])
+                    if (ZOOM_DEBUG) LOG.info("zoomtest height ${values} before ${debugState()}")
+                    contentTop = values.getOrElse(1) { 0.0 }.toInt()
+                    updatePageHeight(values[0].toInt())
                     togglesHost.revalidate()
+                    // Dritter Wert: Seiten-Y für oben im Sichtbereich nach einem Zoom, sonst -1.
+                    values.getOrNull(2)?.takeIf { it >= 0 && !loading }?.let { applyZoomAnchor(it.toInt()) }
                 }
                 return true
             }
@@ -740,6 +948,16 @@ class MailPreviewEditor(
 
         init {
             addMouseWheelListener { e ->
+                // Cmd/Strg + Mausrad zoomt die Mail (wie im Browser), nach oben vergrößert.
+                if (e.isControlDown || e.isMetaDown) {
+                    wheelZoom -= e.preciseWheelRotation
+                    if (Math.abs(wheelZoom) >= 1.0) {
+                        stepZoom(if (wheelZoom > 0) 1 else -1)
+                        wheelZoom = 0.0
+                    }
+                    e.consume()
+                    return@addMouseWheelListener
+                }
                 val swing = pageHeight in 1..MAX_SWING_HEIGHT && !e.isControlDown && !e.isMetaDown
                 val target = if (swing) scrollPane else input
                 target.dispatchEvent(SwingUtilities.convertMouseEvent(this, e, target))
@@ -768,8 +986,10 @@ class MailPreviewEditor(
         if (height == pageHeight) return
         pageHeight = height
         val selfScroll = height > MAX_SWING_HEIGHT
+        // Zurück zum Scrollen in Swing (nach Verkleinern): Die Seite selbst wieder nach oben, sonst bliebe sie versetzt.
         browser?.cefBrowser?.executeJavaScript(
-            "document.documentElement.style.overflow = document.body.style.overflow = '${if (selfScroll) "auto" else "hidden"}'", "", 0)
+            "document.documentElement.style.overflow = document.body.style.overflow = '${if (selfScroll) "auto" else "hidden"}'" +
+                if (selfScroll) "" else "; scrollTo(0, 0)", "", 0)
         browserHost.revalidate()
     }
 
@@ -848,6 +1068,37 @@ class MailPreviewEditor(
         // Überblenden und an derselben Stelle bleiben: Es ändert sich nur die Farbe.
         takeSnapshot()
         render(keepScroll = true)
+    }
+
+    /** Mail vergrößern bzw. verkleinern (Cmd/Strg + Plus/Minus, Cmd/Strg + Mausrad). */
+    private inner class ZoomAction(private val direction: Int) : DumbAwareAction(
+        MailViewBundle.message(if (direction > 0) "preview.zoomIn" else "preview.zoomOut"), null,
+        if (direction > 0) AllIcons.General.ZoomIn else AllIcons.General.ZoomOut,
+    ) {
+        override fun actionPerformed(e: AnActionEvent) = stepZoom(direction)
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = mail != null && if (direction > 0) zoom < ZOOM_STEPS.last() else zoom > ZOOM_STEPS.first()
+        }
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    }
+
+    /** Nur für die Tastenkürzel: immer aktiv, damit die Taste nicht an die IDE weitergeht. */
+    private inner class ZoomShortcut(private val run: () -> Unit) : DumbAwareAction() {
+        override fun actionPerformed(e: AnActionEvent) = run()
+        override fun update(e: AnActionEvent) { e.presentation.isEnabled = mail != null }
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    }
+
+    /** Zeigt den Zoom („125 %“); Klick setzt ihn auf 100 % zurück (auch Cmd/Strg+0). */
+    private inner class ZoomResetAction : DumbAwareAction(MailViewBundle.message("preview.zoomReset")) {
+        override fun actionPerformed(e: AnActionEvent) = setZoom(100)
+        override fun update(e: AnActionEvent) {
+            e.presentation.text = "$zoom %"
+            e.presentation.description = MailViewBundle.message("preview.zoomReset")
+            e.presentation.isEnabled = mail != null && zoom != 100
+            e.presentation.putClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR, true)
+        }
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
     }
 
     /** Vorige/nächste Mail der mbox-Liste, in deren aktueller Reihenfolge. */
@@ -967,6 +1218,8 @@ class MailPreviewEditor(
     override fun addPropertyChangeListener(listener: PropertyChangeListener) = Unit
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
     override fun dispose() {
+        zoomFreezeTimeout.stop()
+        markPoll.stop()
         revealTimer.stop()
         fadeTimer.stop()
     }
@@ -986,5 +1239,10 @@ class MailPreviewEditor(
         )
         val DARK_BACKGROUND = Color(0x1a1a1a)
         const val HEIGHT_PREFIX = "mail-view:height="
+        val ZOOM_STEPS = MailViewSettings.ZOOM_STEPS
+        /** So viele Abfragen (je 16 ms) muss das Bild nach dem Zoomen gleich bleiben; kürzer kamen noch verspätete Bilder. */
+        const val STABLE_POLLS = 5
+        val ZOOM_DEBUG = System.getProperty("mailview.zoomtest") != null
+        val LOG = com.intellij.openapi.diagnostic.logger<MailPreviewEditor>()
     }
 }
