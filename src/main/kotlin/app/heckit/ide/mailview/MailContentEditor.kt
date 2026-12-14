@@ -60,7 +60,7 @@ class MailContentEditor(private val project: Project, private val file: VirtualF
     private fun update(error: Throwable? = null) {
         val parsed = mail
         val (content, type) = when {
-            error != null -> MailViewBundle.message("preview.error", error.message ?: error.javaClass.simpleName) to PlainTextFileType.INSTANCE
+            error != null -> MailLoadError.text(error, file) to PlainTextFileType.INSTANCE
             kind == Kind.HTML -> (parsed?.html ?: MailViewBundle.message("content.noHtml")) to
                 // HtmlFileType liegt ab 2026.3 in einem anderen Modul - per Name holen, das geht in allen Versionen.
                 (if (parsed?.html != null) FileTypeManager.getInstance().getStdFileType("HTML") else PlainTextFileType.INSTANCE)

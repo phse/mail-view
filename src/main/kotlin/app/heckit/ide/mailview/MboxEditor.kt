@@ -456,7 +456,7 @@ class MboxEditor(private val project: Project, private val file: VirtualFile) : 
             restoreSelection()
             if (search.text.isNotBlank()) filter(search.text)
         }.onFailure {
-            table.emptyText.text = MailViewBundle.message("preview.error", it.message ?: it.javaClass.simpleName)
+            table.emptyText.text = MailLoadError.text(it, source)
         }
     }
 

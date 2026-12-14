@@ -69,6 +69,8 @@ dependencies {
 intellijPlatform {
     // Zoom-Diagnose in eigener Sandbox, damit eine offene Test-Sandbox weiterlaufen kann.
     if (providers.gradleProperty("zoomtest").isPresent) sandboxContainer = layout.projectDirectory.dir(".intellijPlatform/sandbox-zoomtest")
+    // Bilder-Test (Rechts-/Doppelklick auf eingebettete Bilder) ebenso in eigener Sandbox.
+    if (providers.gradleProperty("imagetest").isPresent) sandboxContainer = layout.projectDirectory.dir(".intellijPlatform/sandbox-imagetest")
     pluginConfiguration {
         version = providers.gradleProperty("pluginVersion")
         ideaVersion {
@@ -76,6 +78,18 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.6.0</h3>
+            <ul>
+              <li><b>Open embedded images</b> in their own editor tab: double-click an image in the mail (inline <code>cid:</code>
+                  images, <code>data:</code> images, images of .mht pages) to see it in the IDE's image viewer. Right-click an image for
+                  <i>Open Image in Editor Tab</i>, <i>Save Image As…</i> and <i>Save Image to Project…</i>; linked images also
+                  keep <i>Open Link</i> and <i>Copy Link Address</i>.</li>
+              <li>Opening an attachment or image again shows its existing tab instead of a second copy.</li>
+              <li>Mails larger than 20 MB (big attachments) open instead of showing <i>This file could not be read as an
+                  e-mail</i>; <i>Compare Mails</i> and saving a copy work for them too.</li>
+              <li>A mail that can't be read shows a notice in the <i>Mail</i> tab with the reason (e.g. a malformed MIME
+                  structure), the file name and size instead of a bare file path.</li>
+            </ul>
             <h3>1.5.0</h3>
             <ul>
               <li><b>Zoom</b> the mail content: buttons at the top right, ⌘+ / ⌘- (Ctrl on Windows/Linux) or ⌘ + mouse wheel;
@@ -303,6 +317,7 @@ tasks.runIde {
         args(screenshotProjectDir)
         jvmArgs("-Dmailview.screenshots=${file(screenshotDir).absolutePath}")
         providers.gradleProperty("zoomtest").orNull?.let { jvmArgs("-Dmailview.zoomtest=$it", "-Didea.trust.all.projects=true") }
+        providers.gradleProperty("imagetest").orNull?.let { jvmArgs("-Dmailview.imagetest=$it", "-Didea.trust.all.projects=true") }
     } else {
         // ./gradlew runIde -PopenProject=/pfad/zum/projekt öffnet direkt ein Projekt in der Sandbox.
         providers.gradleProperty("openProject").orNull?.let { args(it) }

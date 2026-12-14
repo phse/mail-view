@@ -15,6 +15,10 @@ Outlook `.msg`/`.oft`, Apple Mail `.emlx` and `.mht`/`.mhtml` files the way a ma
   is blocked until *Load remote content* is clicked (*Always for example.com* trusts the sender's domain).
   Scripts never run. Links open in the system browser; hovering a link shows its target at the bottom left, the
   right-click menu has *Open Link* and *Copy Link Address*.
+- **Embedded images** (`cid:` parts, `data:` images, images of `.mht` pages): double-click one to open it in its own
+  editor tab with the IDE's image viewer (zoom, background, size); opening it again shows the same tab. Right-click for
+  *Open Image in Editor Tab*, *Save Image As…* and *Save Image to Project…*. Images inside a link open the link on click,
+  so for them only the right-click menu opens the image. Remote images are not included.
 - **Attachments** are listed above the message as tiles (collapsed, click to expand) with the IDE's file type icon,
   name and size. Click a tile for the menu (open, show in file manager, open with system application, save,
   *Save to Project…*); ⌘-click opens it directly, ⌥-click shows it in the file manager, ⌃-click opens it with the
@@ -139,7 +143,8 @@ after clicking the button in *Settings | Tools | Mail View*, never on its own.
 **Settings** (*Settings | Tools | Mail View*, also in the right-click menus): appearance on open (last used, IDE
 theme, light, dark), default zoom, start tab or the last tab per file, plain text instead of HTML, remote content (never, from
 trusted senders, always), expanded attachment list, reveal unknown attachments instead of opening them. The
-right-click menus only offer *Copy* and the settings instead of the browser or full editor menu.
+right-click menus only offer *Copy* and the settings (plus the image and link entries in the message) instead of the
+browser or full editor menu.
 
 The mbox file is streamed once and only the headers are read, so archives of several GB work too.
 
@@ -236,8 +241,10 @@ If the sandbox asks on the first run, confirm "Trust Project" once and run the c
 | `ClipboardMail.kt` | *Open Mail from Clipboard* and *Show in Mail View*: detects mail source, opens it as an unsaved `.eml` |
 | `AppleMailDrop.kt` | Drop from Apple Mail into the project tree: permission (Apple Events), drop target in front of the tree's, reading the selection via `osascript`, confirmation dialog |
 | `AttachmentChip.kt` | Attachment tiles: file type icon, click menu with modifier shortcuts, drag image |
-| `MailSource.kt` | Parses in the background and again after edits (unsaved document or file bytes) |
+| `MailSource.kt` | Parses in the background and again after edits (unsaved document or file bytes; local files directly from disk, also over the IDE's 20 MB limit) |
+| `MailLoadError.kt` | Readable reason when a file can't be read as a mail (notice in the *Mail* tab, one line in the other tabs) |
 | `MailHtmlRenderer.kt` | HTML page of the *Mail* tab: header, message in a sandboxed iframe, CSP, dark display |
+| `MailImages.kt` | Embedded images in the message: numbers them in the HTML, decodes `cid:`/`data:` images for the editor tab |
 | `MailPreviewEditor.kt` | *Mail* tab (JCEF), scrolling, zoom, remote content banner, attachments, *Dark* and width switches |
 | `ViewToggles.kt` | Floating HTML/Text, Light/Dark and Desktop/Tablet/Phone buttons |
 | `MailViewSettings.kt` | Settings shared by all projects (dark display) |

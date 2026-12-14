@@ -86,12 +86,13 @@ class CompareMailsAction : DumbAwareAction() {
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
         val (left, right) = mails(e) ?: return
+        var current: VirtualFile? = null
         val texts = try {
             ProgressManager.getInstance().runProcessWithProgressSynchronously<List<String>, Exception>({
-                listOf(left, right).map { MailNormalizer.normalize(MailParser.parse(it.contentsToByteArray())) }
+                listOf(left, right).map { current = it; MailNormalizer.normalize(MailParser.parse(it.mailBytes())) }
             }, MailViewBundle.message("compare.progress"), true, project)
         } catch (ex: Exception) {
-            Messages.showErrorDialog(project, MailViewBundle.message("preview.error", ex.message ?: ex.javaClass.simpleName),
+            Messages.showErrorDialog(project, listOfNotNull(current?.name, MailLoadError.text(ex, current)).joinToString("\n\n"),
                 MailViewBundle.message("compare.title"))
             return
         }

@@ -7,6 +7,7 @@ import com.intellij.openapi.editor.event.DocumentListener
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.util.Alarm
+import java.nio.file.Files
 
 /** Liefert die geparste Mail und meldet Änderungen am Text (Roh-Ansicht oder auf der Platte). */
 class MailSource(private val file: VirtualFile, parent: Disposable, private val onChange: (Result<ParsedMail>) -> Unit) {
@@ -32,6 +33,12 @@ class MailSource(private val file: VirtualFile, parent: Disposable, private val 
         val manager = FileDocumentManager.getInstance()
         val document = manager.getCachedDocument(file)
         if (document != null && manager.isDocumentUnsaved(document)) document.text.toByteArray(file.charset)
-        else file.contentsToByteArray()
+        else file.mailBytes()
     }
 }
+
+/**
+ * Rohdaten einer Mail-Datei. Lokale Dateien direkt von der Platte: `contentsToByteArray()` wirft über der Ladegrenze
+ * der IDE (20 MB) eine FileTooBigException mit dem Pfad als Text - Mails mit großen Anhängen sind oft größer.
+ */
+fun VirtualFile.mailBytes(): ByteArray = if (isInLocalFileSystem) Files.readAllBytes(toNioPath()) else contentsToByteArray()

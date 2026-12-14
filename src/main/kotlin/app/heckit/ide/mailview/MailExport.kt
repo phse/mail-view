@@ -36,7 +36,7 @@ object MailExport {
         val descriptor = FileSaverDescriptor(MailViewBundle.message("export.copy.title"), "", file.extension ?: "eml")
         val wrapper = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
             .save(file.parent, file.name) ?: return
-        wrapper.file.writeBytes(file.contentsToByteArray())
+        wrapper.file.writeBytes(file.mailBytes())
         wrapper.virtualFile?.refresh(true, false)
     }
 

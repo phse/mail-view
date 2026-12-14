@@ -4,6 +4,7 @@ import com.intellij.DynamicBundle
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.ColorUtil
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
 import java.text.DateFormat
 import java.util.Base64
@@ -105,6 +106,33 @@ object MailHtmlRenderer {
     """
 
     const val ACTION_PREFIX = "mail-view:action="
+    const val IMAGE_PREFIX = "mail-view:image="
+
+    /**
+     * Bilder aus der Mail (`data-mv-image`): Rechtsklick meldet „Nr:menu:Link:Auswahl“ statt des Browser-Menüs (das
+     * kennt das Bild nicht), Doppelklick „Nr:open“ - nicht bei verlinkten Bildern, dort öffnet schon der erste Klick
+     * den Link. Die Listener hängt die äußere Seite an; im iframe selbst läuft kein Skript (sandbox).
+     */
+    private const val IMAGE_SCRIPT = """
+        f.addEventListener('load', () => {
+          const d = f.contentDocument;
+          if (!d) return;
+          const image = e => e.target && e.target.closest ? e.target.closest('img[${MailImages.ATTRIBUTE}]') : null;
+          const id = i => i.getAttribute('${MailImages.ATTRIBUTE}');
+          d.addEventListener('contextmenu', e => {
+            const i = image(e);
+            if (!i) return;
+            e.preventDefault();
+            const a = i.closest('a[href]');
+            const selection = f.contentWindow ? String(f.contentWindow.getSelection()) : '';
+            console.log('$IMAGE_PREFIX' + id(i) + ':menu:' + encodeURIComponent(a ? a.href : '') + ':' + encodeURIComponent(selection));
+          });
+          d.addEventListener('dblclick', e => {
+            const i = image(e);
+            if (i && !i.closest('a[href]')) console.log('$IMAGE_PREFIX' + id(i) + ':open');
+          });
+        });
+    """
 
     /**
      * Suchen (Cmd+F): Treffer in Kopf und Mailtext (iframe) markieren, zum aktuellen springen und „Nr/Anzahl/Höhe“
@@ -190,6 +218,40 @@ object MailHtmlRenderer {
         mail.html?.let { html -> REMOTE.findAll(html).any { !it.value.startsWith("href", ignoreCase = true) } } == true
 
     /**
+     * Hinweis statt Mail, wenn die Datei nicht lesbar ist: aufgebaut wie der Kopf einer Mail, links rot markiert.
+     * [fileName]/[size] nur bei einer eigenen Datei (nicht in der Vorschau unter einer Liste). [heightCallback] wie bei
+     * [render]: Ohne gemeldete Höhe bleibt der Browser verborgen und der Reiter leer.
+     */
+    fun renderError(reason: String, fileName: String?, size: String?, heightCallback: String): String {
+        val bg = ColorUtil.toHtmlColor(UIUtil.getPanelBackground())
+        val fg = ColorUtil.toHtmlColor(UIUtil.getLabelForeground())
+        val muted = ColorUtil.toHtmlColor(UIUtil.getContextHelpForeground())
+        val error = ColorUtil.toHtmlColor(NamedColorUtil.getErrorForeground())
+        val font = UIUtil.getLabelFont()
+        fun row(label: String, value: String?) = value?.let { "<tr><th>${esc(MailViewBundle.message(label))}</th><td>${esc(it)}</td></tr>" } ?: ""
+        return """
+            <!doctype html><html><head><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+            <style>
+              html, body { margin: 0; background: $bg; }
+              body { color: $fg; font-family: $FONT_STACK; font-size: ${maxOf(font.size, 13)}px; -webkit-font-smoothing: antialiased; }
+              section { margin: 14px 18px; padding: 2px 0 2px 14px; border-left: 3px solid $error; }
+              h1 { font-size: 1.45em; font-weight: 600; margin: 0 0 10px; }
+              table { border-collapse: collapse; }
+              th { text-align: left; font-weight: normal; color: $muted; padding: 2px 14px 2px 0; vertical-align: top; white-space: nowrap; }
+              td { padding: 2px 0; line-height: 1.45; }
+            </style></head><body><section>
+            <h1>${esc(MailViewBundle.message("preview.error.title"))}</h1>
+            <table>${row("preview.error.reason", reason)}${row("preview.error.file", fileName)}${row("preview.error.size", size)}</table>
+            </section>
+            <script>function reportHeight(h, top, anchor) { $heightCallback }
+            function fit() { reportHeight(Math.ceil(document.querySelector('section').getBoundingClientRect().bottom + scrollY + 14), 0, -1); }
+            fit(); addEventListener('resize', fit);</script>
+            </body></html>
+        """.trimIndent()
+    }
+
+    /**
      * [heightCallback] ist JavaScript, das mit der Seitenhöhe in `h` aufgerufen wird. [width]: Mailtext so breit wie auf
      * einem Tablet/Handy (CSS-Pixel) mittig auf grauem Grund; das iframe ist dann der Viewport, Media Queries greifen.
      * Breitere, nicht responsive Mails werden wie in Mail-Apps auf die Breite verkleinert. [gutter]: rechts so viel Platz
@@ -268,6 +330,7 @@ object MailHtmlRenderer {
             <script>function reportHeight(h, top, anchor) { $heightCallback }
 $FIT_SCRIPT
 $ACTION_SCRIPT
+$IMAGE_SCRIPT
 $FIND_SCRIPT</script>
             </body></html>
         """.trimIndent()
@@ -278,7 +341,7 @@ $FIND_SCRIPT</script>
         val base = "<base target=\"_blank\">$BODY_STYLE" + if (dark) DARK_MEDIA else ""
         val html = mail.html?.takeUnless { plainText && mail.text != null }
         if (html != null) {
-            var result: String = html
+            var result: String = MailImages.tag(html, mail)
             for ((cid, part) in mail.inlineParts) {
                 val uri = "data:${part.mimeType};base64," + Base64.getEncoder().encodeToString(part.data)
                 result = result.replace("cid:$cid", uri, ignoreCase = true)
@@ -304,7 +367,7 @@ $FIND_SCRIPT</script>
     }
 
     /** Teil zu einem Verweis: gleiche Adresse oder relativer Pfad, der auf die Adresse passt (Word: „Doc_files/image001.png“). */
-    private fun locationPart(mail: ParsedMail, reference: String): MailAttachment? {
+    internal fun locationPart(mail: ParsedMail, reference: String): MailAttachment? {
         val ref = reference.trim().removePrefix("./")
         if (ref.isEmpty() || ref.startsWith("data:") || ref.startsWith("#")) return null
         mail.locationParts[ref]?.let { return it }

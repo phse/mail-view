@@ -17,7 +17,8 @@
 <h3>Views, switchable at the bottom of the editor</h3>
 <ul>
   <li><b>Mail</b> (default): subject, from, to, CC, BCC, reply-to and date, followed by the rendered message.
-      Embedded images are shown, remote content is blocked until you allow it. Attachments can be opened or saved.</li>
+      Embedded images are shown and open in their own editor tab on double-click, remote content is blocked until you allow it.
+      Attachments can be opened or saved.</li>
   <li><b>Content</b>: the decoded HTML or plain text part, with syntax highlighting.</li>
   <li><b>Headers</b>: format warnings (missing Date/Message-ID, unterminated MIME boundary, charset mismatch), SPF/DKIM/DMARC results and the delivery path with the delay of each hop, followed by all header lines.</li>
   <li><b>Check</b>: what an email developer looks for before sending - Gmail clipping above 102 KB, links whose text shows a different address,

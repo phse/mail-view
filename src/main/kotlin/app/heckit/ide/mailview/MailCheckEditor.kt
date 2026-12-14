@@ -82,7 +82,7 @@ class MailCheckEditor(private val project: Project, private val file: VirtualFil
         MailSource(file, this) { result ->
             sections = result.fold({ MailCheck.check(it) }, {
                 listOf(CheckSection(MailViewBundle.message("editor.check"),
-                    listOf(CheckItem(CheckItem.Level.ERROR, MailViewBundle.message("preview.error", it.message ?: it.javaClass.simpleName)))))
+                    listOf(CheckItem(CheckItem.Level.ERROR, MailLoadError.text(it, file)))))
             })
             if (result.getOrNull()?.html != null) loadMailpit()
             rebuild()

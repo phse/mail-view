@@ -54,6 +54,7 @@ object ScreenshotMaker {
 
     private fun run(project: Project, out: File) {
         System.getProperty("mailview.zoomtest")?.let { return zoomTest(project, out, File(it)) }
+        System.getProperty("mailview.imagetest")?.let { return imageTest(project, out, File(it)) }
         val frame = edt { WindowManager.getInstance().getFrame(project) } ?: error("no frame")
         val previousDark = MailViewSettings.dark
         val laf = LafManager.getInstance()
@@ -403,6 +404,148 @@ object ScreenshotMaker {
         steps(-1, 8, 120); Thread.sleep(2000)
         recording.set(false)
         recorder.join()
+        File(out, "done").writeText("ok")
+    }
+
+    /**
+     * Bilder-Test: Doppel- und Rechtsklicks wie mit der Maus (AWT-Ereignisse an das Fenster, die IDE reicht sie an
+     * Chromium weiter) auf die Bilder der Test-Mail; ins Log kommen die geöffneten Reiter und die Menüeinträge.
+     */
+    private fun imageTest(project: Project, out: File, mailFile: File) {
+        val frame = edt { WindowManager.getInstance().getFrame(project) } ?: error("no frame")
+        MailViewSettings.zoom = 100
+        MailViewSettings.dark = false
+        val vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByIoFile(mailFile) ?: error("no $mailFile")
+        edt { frame.extendedState = JFrame.NORMAL; frame.setBounds(60, 40, 1280, 860) }
+        Thread.sleep(1500)
+        open(project, vf)
+        Thread.sleep(5000)
+        var editor = edt { mailEditor(project, vf) }
+        val manager = FileEditorManager.getInstance(project)
+        fun openNames() = edt { manager.openFiles.map { it.name } }
+        fun report(label: String) = log.info("imagetest $label open=${openNames()} selected=${edt { manager.selectedEditor?.javaClass?.simpleName }}")
+
+        /** Mitte jedes Bildes (Nr → Punkt in Seitenkoordinaten), per Raster über elementFromPoint im iframe gesucht. */
+        fun imagePoints(): Map<Int, java.awt.Point> {
+            editor.testMessage = null
+            editor.runScriptForTest("""
+                (() => {
+                  const f = document.querySelector('iframe'), fr = f.getBoundingClientRect(), z = parseFloat(f.style.zoom) || 1;
+                  const found = {};
+                  for (let y = fr.top + 2; y < fr.bottom; y += 6) for (let x = fr.left + 2; x < fr.right; x += 6) {
+                    const el = f.contentDocument.elementFromPoint((x - fr.left) / z, (y - fr.top) / z);
+                    const id = el && el.getAttribute && el.getAttribute('data-mv-image');
+                    if (id === null || id === undefined) continue;
+                    (found[id] = found[id] || []).push([x, y + scrollY]);
+                  }
+                  const out = Object.entries(found).map(([id, ps]) => { const p = ps[Math.floor(ps.length / 2)]; return id + ',' + Math.round(p[0]) + ',' + Math.round(p[1]); });
+                  console.log('mail-view:test=' + out.join(';'));
+                })();
+            """.trimIndent())
+            repeat(50) { if (editor.testMessage == null) Thread.sleep(100) }
+            val text = editor.testMessage ?: error("no image points")
+            log.info("imagetest points $text")
+            return text.split(';').filter { it.isNotBlank() }.associate { entry ->
+                val (id, x, y) = entry.split(',').map { it.toInt() }
+                id to java.awt.Point(x, y)
+            }
+        }
+
+        /** Maus-Klick wie vom System: Ereignis ans Fenster, Swing leitet es an das Bauteil unter dem Zeiger weiter. */
+        fun click(point: java.awt.Point, button: Int, count: Int) {
+            edt {
+                val bar = editor.scrollBarForTest
+                bar.value = maxOf(0, point.y - 300)
+            }
+            Thread.sleep(400)
+            editor.imageMessageForTest = null
+            edt {
+                val component = editor.browserForTest ?: error("no browser")
+                val inFrame = javax.swing.SwingUtilities.convertPoint(component, point, frame)
+                val target = javax.swing.SwingUtilities.getDeepestComponentAt(frame, inFrame.x, inFrame.y)
+                log.info("imagetest click button=$button count=$count at $inFrame selected=${manager.selectedEditor?.javaClass?.simpleName} target=${target?.javaClass?.name}")
+                val mask = if (button == java.awt.event.MouseEvent.BUTTON3) java.awt.event.InputEvent.BUTTON3_DOWN_MASK else java.awt.event.InputEvent.BUTTON1_DOWN_MASK
+                val queue = java.awt.Toolkit.getDefaultToolkit().systemEventQueue
+                for (n in 1..count) {
+                    val now = System.currentTimeMillis()
+                    val popup = button == java.awt.event.MouseEvent.BUTTON3
+                    queue.postEvent(java.awt.event.MouseEvent(frame, java.awt.event.MouseEvent.MOUSE_MOVED, now, 0, inFrame.x, inFrame.y, 0, false, java.awt.event.MouseEvent.NOBUTTON))
+                    queue.postEvent(java.awt.event.MouseEvent(frame, java.awt.event.MouseEvent.MOUSE_PRESSED, now, mask, inFrame.x, inFrame.y, n, popup, button))
+                    queue.postEvent(java.awt.event.MouseEvent(frame, java.awt.event.MouseEvent.MOUSE_RELEASED, now + 20, 0, inFrame.x, inFrame.y, n, false, button))
+                    queue.postEvent(java.awt.event.MouseEvent(frame, java.awt.event.MouseEvent.MOUSE_CLICKED, now + 20, 0, inFrame.x, inFrame.y, n, false, button))
+                }
+            }
+            Thread.sleep(1500)
+            log.info("imagetest page message=${editor.imageMessageForTest}")
+        }
+
+        fun menuItems(): List<String> = edt {
+            val path = javax.swing.MenuSelectionManager.defaultManager().selectedPath
+            val popup = path.firstOrNull() as? javax.swing.JPopupMenu
+                ?: java.awt.Window.getWindows().flatMap { w -> com.intellij.util.ui.UIUtil.uiTraverser(w).filter(javax.swing.JPopupMenu::class.java).toList() }.firstOrNull { it.isShowing }
+            popup?.components?.map { c -> (c as? javax.swing.JMenuItem)?.let { it.text + (if (it.icon != null) " [icon]" else "") + (if (!it.isEnabled) " [off]" else "") } ?: "---" }.orEmpty()
+        }
+        fun closeMenu() { edt { javax.swing.MenuSelectionManager.defaultManager().clearSelectedPath() }; Thread.sleep(300) }
+        fun backToMail() {
+            repeat(30) {
+                if (edt { manager.selectedEditor is MailPreviewEditor }) { Thread.sleep(600); return }
+                edt { manager.openFile(vf, true); manager.setSelectedEditor(vf, "mail-view-preview") }
+                Thread.sleep(300)
+            }
+            log.info("imagetest mail not in front: ${edt { manager.selectedEditor?.javaClass?.simpleName }}")
+        }
+
+        var points = imagePoints()
+        report("start")
+        // 1) Doppelklick aufs blaue Bild, zweimal: ein Reiter logo.png.
+        click(points.getValue(0), java.awt.event.MouseEvent.BUTTON1, 2)
+        report("after dblclick 0")
+        backToMail()
+        Thread.sleep(800)
+        click(points.getValue(0), java.awt.event.MouseEvent.BUTTON1, 2)
+        report("after second dblclick 0")
+        log.info("imagetest logo tabs=${openNames().count { it == "logo.png" }}")
+        backToMail()
+        // 2) Rechtsklick aufs blaue Bild.
+        click(points.getValue(0), java.awt.event.MouseEvent.BUTTON3, 1)
+        log.info("imagetest menu 0 = ${menuItems()}")
+        shotNow(frame, File(out, "menu-image.png"))
+        closeMenu()
+        // 3) Rechtsklick aufs verlinkte Bild (Doppelklick würde den Link im System-Browser öffnen).
+        click(points.getValue(1), java.awt.event.MouseEvent.BUTTON3, 1)
+        log.info("imagetest menu 1 = ${menuItems()}")
+        shotNow(frame, File(out, "menu-linked.png"))
+        closeMenu()
+        // 4-6) JPEG ohne Namen, data:-PNG, data:-SVG.
+        for (i in 2..4) {
+            points.get(i)?.let { click(it, java.awt.event.MouseEvent.BUTTON1, 2) } ?: log.info("imagetest no point for $i")
+            report("after dblclick $i")
+            backToMail()
+        }
+        // 9) Rechtsklick auf Text: Menü ohne Bild-Einträge.
+        val textPoint = java.awt.Point(points.getValue(0).x, points.getValue(0).y - 70)
+        click(textPoint, java.awt.event.MouseEvent.BUTTON3, 1)
+        log.info("imagetest menu text = ${menuItems()}")
+        closeMenu()
+        // 10) Dunkel + 150 %: Doppelklick trifft weiter das Bild.
+        edt {
+            manager.openFiles.filter { it.name == "logo.png" || it == vf }.forEach { manager.closeFile(it) }
+            MailViewSettings.appearance = MailViewSettings.Appearance.DARK
+            MailViewSettings.zoom = 150
+        }
+        Thread.sleep(1000)
+        open(project, vf)
+        Thread.sleep(5000)
+        editor = edt { mailEditor(project, vf) }
+        log.info("imagetest zoomed ${editor.debugState()}")
+        points = imagePoints()
+        click(points.getValue(0), java.awt.event.MouseEvent.BUTTON1, 2)
+        report("after zoomed dblclick 0")
+        shotNow(frame, File(out, "zoomed-open.png"))
+        backToMail()
+        shotNow(frame, File(out, "zoomed-mail.png"))
+        MailViewSettings.appearance = MailViewSettings.Appearance.LAST
+        MailViewSettings.zoom = 100
         File(out, "done").writeText("ok")
     }
 

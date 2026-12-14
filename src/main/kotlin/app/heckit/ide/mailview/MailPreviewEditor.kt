@@ -83,6 +83,7 @@ import java.io.File
 import java.io.IOException
 import java.net.URLDecoder
 import java.util.zip.ZipInputStream
+import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
@@ -276,6 +277,10 @@ class MailPreviewEditor(
     }
     private val fallback = JTextArea().apply { isEditable = false; lineWrap = true; wrapStyleWord = true }
     private var mail: ParsedMail? = null
+    /** Bilder aus dem Mailtext nach ihrer Nummer (`data-mv-image`), erst beim Öffnen dekodiert; gilt für [mail]. */
+    private val images = HashMap<Int, MailAttachment>()
+    /** Schon geschriebene Anhänge und Bilder: Nochmal öffnen zeigt denselben Reiter statt einer zweiten Kopie. */
+    private val materialized = HashMap<MailAttachment, File>()
     private var allowRemote = false
     private var attachmentsExpanded = MailViewSettings.expandAttachments
 
@@ -388,10 +393,13 @@ class MailPreviewEditor(
         val parsed = result.getOrElse {
             mail = null
             attachmentsPanel.isVisible = false
-            showText(MailViewBundle.message("preview.error", it.message ?: it.javaClass.simpleName))
+            showError(it)
             return
         }
-        if (parsed !== mail) allowRemote = MailViewSettings.loadRemote(parsed)
+        if (parsed !== mail) {
+            allowRemote = MailViewSettings.loadRemote(parsed)
+            images.clear()
+        }
         mail = parsed
         render()
         updateBanners(parsed)
@@ -401,6 +409,7 @@ class MailPreviewEditor(
     private fun render(keepScroll: Boolean = false) {
         val parsed = mail ?: return
         if (browser != null) {
+            toggles.isVisible = true
             toggles.update(plainText, parsed.html != null && parsed.text != null, dark, width)
             pendingScroll = if (keepScroll) scrollPane.verticalScrollBar.value else -1
             pageHeight = 0
@@ -411,7 +420,7 @@ class MailPreviewEditor(
             listOf(browserHost, browser.component, scrollContent, scrollPane.viewport).forEach { it.background = background }
             scrollPane.verticalScrollBar.value = 0
             // In voller Breite rechts Platz für die Knöpfe lassen, sonst liegen sie über dem Mailtext.
-            browser.loadHTML(MailHtmlRenderer.render(parsed, allowRemote, "console.log('$HEIGHT_PREFIX' + h + ',' + top + ',' + anchor)", dark, plainText,
+            browser.loadHTML(MailHtmlRenderer.render(parsed, allowRemote, HEIGHT_CALLBACK, dark, plainText,
                 width.pixels, gutter(), zoom / 100.0))
         }
         else showText(parsed.text ?: StringUtil.stripHtml(parsed.html ?: "", true))
@@ -562,6 +571,13 @@ class MailPreviewEditor(
         return image.getRGB(0, 0, w, h, null, 0, w)
     }
 
+    /** Nur für den Bilder-Test im Screenshot-Helfer: Skript in der Seite, ihre letzte Meldung „mail-view:test=…“. */
+    @Volatile internal var testMessage: String? = null
+    /** Letzte Bild-Meldung der Seite (Doppel-/Rechtsklick), nur für den Bilder-Test. */
+    @Volatile internal var imageMessageForTest: String? = null
+    internal fun runScriptForTest(js: String) = browser?.cefBrowser?.executeJavaScript(js, "", 0)
+    internal val browserForTest get() = browser?.component
+
     /** Nur für den Zoom-Test im Screenshot-Helfer. */
     internal fun zoomStep(direction: Int) = stepZoom(direction)
     internal val scrollBarForTest get() = scrollPane.verticalScrollBar
@@ -585,6 +601,25 @@ class MailPreviewEditor(
 
     private fun showText(text: String) {
         if (browser != null) browser.loadHTML("<pre>${StringUtil.escapeXmlEntities(text)}</pre>") else fallback.text = text
+    }
+
+    /** Datei nicht lesbar: Hinweis mit Grund, Dateiname und Größe statt der Mail. */
+    private fun showError(error: Throwable) {
+        if (browser == null) {
+            fallback.text = MailLoadError.text(error, file)
+            return
+        }
+        bannerHolder.removeAll()
+        root.revalidate()
+        // Hell/Dunkel, Breite usw. betreffen nur eine Mail.
+        toggles.isVisible = false
+        pageHeight = 0
+        loading = true
+        listOf(browserHost, browser.component, scrollContent, scrollPane.viewport).forEach { it.background = UIUtil.getPanelBackground() }
+        scrollPane.verticalScrollBar.value = 0
+        val own = controls == null
+        browser.loadHTML(MailHtmlRenderer.renderError(MailLoadError.reason(error, file.takeIf { own }), file.name.takeIf { own },
+            StringUtil.formatFileSize(file.length).takeIf { own }, HEIGHT_CALLBACK))
     }
 
     /** Hinweise über der Mail: Termine und Kontakte aus Anhängen, blockierte externe Inhalte. */
@@ -812,10 +847,22 @@ class MailPreviewEditor(
     private fun openWithSystem(attachment: MailAttachment) =
         if (isRisky(attachment.name)) run(attachment) else BrowserUtil.open(materialize(attachment).path)
 
-    /** Schreibt den Anhang in einen eigenen Temp-Ordner. */
+    /** Schreibt den Anhang in einen eigenen Temp-Ordner, je Anhang nur einmal (solange die Datei noch da ist). */
     private fun materialize(attachment: MailAttachment): File {
+        materialized[attachment]?.takeIf { it.isFile }?.let { return it }
         val dir = FileUtil.createTempDirectory("mail-view", null, true)
-        return File(dir, MailExport.safeName(attachment.name)).apply { writeBytes(attachment.data) }
+        return File(dir, MailExport.safeName(attachment.name)).apply { writeBytes(attachment.data) }.also { materialized[attachment] = it }
+    }
+
+    /** Bild Nummer [index] aus dem Mailtext; null, wenn die Mail inzwischen eine andere ist oder es sich nicht lesen lässt. */
+    private fun embeddedImage(index: Int): MailAttachment? {
+        val parsed = mail ?: return null
+        return images[index] ?: MailImages.image(parsed, index)?.also { images[index] = it }
+    }
+
+    /** Eingebettetes Bild im Editor-Reiter (Bildbetrachter der IDE), wie ein Anhang per „Öffnen“. */
+    private fun openImage(index: Int) {
+        embeddedImage(index)?.let(::open)
     }
 
     private fun isRisky(name: String): Boolean {
@@ -829,11 +876,25 @@ class MailPreviewEditor(
         // Plugin) im Editor, den Rest mit dem Standardprogramm.
         if (isRisky(target.name)) return RevealFileAction.openFile(target)
         val fileType = FileTypeManager.getInstance().getFileTypeByFileName(target.name)
-        val virtualFile = if (fileType != UnknownFileType.INSTANCE)
-            LocalFileSystem.getInstance().refreshAndFindFileByIoFile(target) else null
-        if (virtualFile != null) OpenFileDescriptor(project, virtualFile).navigate(true)
-        else if (MailViewSettings.revealUnknown) RevealFileAction.openFile(target)
-        else BrowserUtil.open(target.path)
+        if (fileType == UnknownFileType.INSTANCE) return openUnknown(target)
+        findInBackground(target) { virtualFile ->
+            if (virtualFile != null) OpenFileDescriptor(project, virtualFile).navigate(true) else openUnknown(target)
+        }
+    }
+
+    private fun openUnknown(target: File) =
+        if (MailViewSettings.revealUnknown) RevealFileAction.openFile(target) else BrowserUtil.open(target.path)
+
+    /**
+     * Neu geschriebene Datei der IDE bekannt machen (synchrones Refresh) und danach im UI-Thread weitermachen. Das
+     * Refresh nicht im UI-Thread: Die IDE meldet es dort als langsame Operation, die die Oberfläche einfrieren kann.
+     */
+    private fun findInBackground(target: File, then: (VirtualFile?) -> Unit) {
+        val application = ApplicationManager.getApplication()
+        application.executeOnPooledThread {
+            val virtualFile = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(target)
+            application.invokeLater({ then(virtualFile) }, project.disposed)
+        }
     }
 
     private fun run(attachment: MailAttachment) {
@@ -867,8 +928,8 @@ class MailPreviewEditor(
         RevealFileAction.openDirectory(target)
     }
 
-    private fun save(attachment: MailAttachment) {
-        val descriptor = FileSaverDescriptor(MailViewBundle.message("attachments.save.title"), "")
+    private fun save(attachment: MailAttachment, title: String = MailViewBundle.message("attachments.save.title")) {
+        val descriptor = FileSaverDescriptor(title, "")
         val wrapper = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
             .save(file.parent ?: project.guessProjectDir(), MailExport.safeName(attachment.name)) ?: return
         wrapper.file.writeBytes(attachment.data)
@@ -879,17 +940,16 @@ class MailPreviewEditor(
      * Ordner im Projekt wählen (Vorschlag: der zuletzt gewählte), Anhang dort ablegen, ohne zu überschreiben, und im
      * Projektbaum zeigen.
      */
-    private fun saveToProject(attachment: MailAttachment) {
+    private fun saveToProject(attachment: MailAttachment, title: String = MailViewBundle.message("attachments.saveToProject.title")) {
         val base = project.guessProjectDir() ?: return save(attachment)
         val properties = PropertiesComponent.getInstance(project)
         val last = properties.getValue(LAST_PROJECT_DIR)?.let { LocalFileSystem.getInstance().findFileByPath(it) }
         val descriptor = FileChooserDescriptorFactory.createSingleFolderDescriptor()
-            .withTitle(MailViewBundle.message("attachments.saveToProject.title")).withRoots(base)
+            .withTitle(title).withRoots(base)
         val dir = FileChooser.chooseFile(descriptor, project, last ?: base) ?: return
         properties.setValue(LAST_PROJECT_DIR, dir.path)
         val target = MailExport.unique(dir.toNioPath().toFile(), attachment.name).apply { writeBytes(attachment.data) }
-        val saved = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(target) ?: return
-        ProjectView.getInstance(project).select(null, saved, true)
+        findInBackground(target) { saved -> if (saved != null) ProjectView.getInstance(project).select(null, saved, true) }
     }
 
     private class FileListTransferable(private val files: List<File>) : Transferable {
@@ -914,6 +974,23 @@ class MailPreviewEditor(
                     val (action, selection) = message.removePrefix(MailHtmlRenderer.ACTION_PREFIX).split(':', limit = 2) + ""
                     val text = runCatching { URLDecoder.decode(selection, Charsets.UTF_8) }.getOrDefault("")
                     ApplicationManager.getApplication().invokeLater { mail?.let { Compose.open(project, it, action, text.trim()) } }
+                    return true
+                }
+                if (message != null && message.startsWith(MailHtmlRenderer.IMAGE_PREFIX)) {
+                    // „Nr:open“ (Doppelklick) oder „Nr:menu:Link:Auswahl“ (Rechtsklick), Link und Auswahl URI-kodiert.
+                    imageMessageForTest = message
+                    val parts = message.removePrefix(MailHtmlRenderer.IMAGE_PREFIX).split(':')
+                    val index = parts[0].toIntOrNull() ?: return true
+                    fun decoded(i: Int) = parts.getOrNull(i)?.let { runCatching { URLDecoder.decode(it, Charsets.UTF_8) }.getOrNull() }.orEmpty()
+                    val link = decoded(2).takeIf { it.isNotEmpty() && !it.startsWith(MailHtmlRenderer.CONTACT_LINK) }
+                    val selection = decoded(3)
+                    ApplicationManager.getApplication().invokeLater {
+                        if (parts.getOrNull(1) == "menu") showImageMenu(index, link, selection) else openImage(index)
+                    }
+                    return true
+                }
+                if (message != null && message.startsWith(TEST_PREFIX)) {
+                    testMessage = message.removePrefix(TEST_PREFIX)
                     return true
                 }
                 if (message != null && message.startsWith(MailHtmlRenderer.FIND_PREFIX)) {
@@ -1148,7 +1225,35 @@ class MailPreviewEditor(
     }
 
     private fun showPageMenu(browser: JBCefBrowser, selection: String, link: String?, x: Int, y: Int) {
+        val component = browser.component
+        if (component.isShowing) pageMenu(selection, link, null).show(component, x, y)
+    }
+
+    /** Rechtsklick auf ein Bild aus der Mail (meldet die Seite selbst, mit Link und Auswahl): Bild-Einträge vor dem Rest. */
+    private fun showImageMenu(index: Int, link: String?, selection: String) {
+        val component = browser?.component ?: return
+        if (!component.isShowing) return
+        val pointer = MouseInfo.getPointerInfo()?.location ?: return
+        SwingUtilities.convertPointFromScreen(pointer, component)
+        pageMenu(selection, link, embeddedImage(index)?.let { index to it }).show(component, pointer.x, pointer.y)
+    }
+
+    private fun pageMenu(selection: String, link: String?, image: Pair<Int, MailAttachment>?): JPopupMenu {
         val menu = JBPopupMenu()
+        if (image != null) {
+            val (index, attachment) = image
+            // Wie im Anhang-Menü: Öffnen und Speichern brauchen den Schreib-Lock, den das Swing-Menü nicht hat.
+            fun item(text: String, icon: Icon?, hint: String? = null, action: () -> Unit) =
+                menu.add(HintMenuItem(text, hint).apply {
+                    this.icon = icon
+                    addActionListener { ApplicationManager.getApplication().invokeLater(action) }
+                })
+            // Doppelklick öffnet nur Bilder ohne Link; bei verlinkten öffnet der erste Klick schon den Link.
+            item(MailViewBundle.message("image.open"), AllIcons.FileTypes.Image, MailViewBundle.message("image.open.hint").takeIf { link == null }) { openImage(index) }
+            item(MailViewBundle.message("image.save"), AllIcons.Actions.MenuSaveall) { save(attachment, MailViewBundle.message("image.save.title")) }
+            item(MailViewBundle.message("image.saveToProject"), AllIcons.Nodes.Folder) { saveToProject(attachment, MailViewBundle.message("image.saveToProject.title")) }
+            menu.addSeparator()
+        }
         if (link != null) {
             menu.add(JBMenuItem(MailViewBundle.message("action.openLink"), AllIcons.General.Web).apply {
                 isEnabled = isExternal(link)
@@ -1168,8 +1273,7 @@ class MailPreviewEditor(
         menu.add(JBMenuItem(MailViewBundle.message("action.settings"), AllIcons.General.Settings).apply {
             addActionListener { ShowSettingsUtil.getInstance().showSettingsDialog(project, MailViewConfigurable::class.java) }
         })
-        val component = browser.component
-        if (component.isShowing) menu.show(component, x, y)
+        return menu
     }
 
     /** Links aus der Mail im System-Browser öffnen, nie in der Vorschau selbst. */
@@ -1239,6 +1343,8 @@ class MailPreviewEditor(
         )
         val DARK_BACKGROUND = Color(0x1a1a1a)
         const val HEIGHT_PREFIX = "mail-view:height="
+        private const val HEIGHT_CALLBACK = "console.log('$HEIGHT_PREFIX' + h + ',' + top + ',' + anchor)"
+        const val TEST_PREFIX = "mail-view:test="
         val ZOOM_STEPS = MailViewSettings.ZOOM_STEPS
         /** So viele Abfragen (je 16 ms) muss das Bild nach dem Zoomen gleich bleiben; kürzer kamen noch verspätete Bilder. */
         const val STABLE_POLLS = 5

@@ -73,7 +73,7 @@ class MailHeaderEditor(project: Project, private val file: VirtualFile) : UserDa
         MailSource(file, this) { result ->
             val content = result.fold(
                 { it.headers ?: MailViewBundle.message("headers.none") },
-                { MailViewBundle.message("preview.error", it.message ?: it.javaClass.simpleName) },
+                { MailLoadError.text(it, file) },
             )
             runWriteAction {
                 document.setReadOnly(false)
